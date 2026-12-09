@@ -16,12 +16,16 @@ from tqdm import tqdm
 
 if __package__:
     from .configuring_prism import PerceiverConfig
-    from .run_subtyping import DEFAULT_DATASET, SlideClassifier, print_run_config, resolve_dataset_paths
+    from .run_subtyping import (
+        DEFAULT_DATASET, SlideClassifier, collect_query_similarity, print_run_config, read_fold, resolve_dataset_paths,
+    )
     from .survival_yjx.loss import discrete_time_survival_loss
     from .survival_yjx.metric import risk_from_logits
 else:
     from configuring_prism import PerceiverConfig
-    from run_subtyping import DEFAULT_DATASET, SlideClassifier, print_run_config, resolve_dataset_paths
+    from run_subtyping import (
+        DEFAULT_DATASET, SlideClassifier, collect_query_similarity, print_run_config, read_fold, resolve_dataset_paths,
+    )
     from survival_yjx.loss import discrete_time_survival_loss
     from survival_yjx.metric import risk_from_logits
 
@@ -85,6 +89,8 @@ def load_patients(csv_path, features_root, extractor, time_column, censorship_co
     seen_slides = set()
     missing_slides = []
     for case, slide, raw_time, raw_censorship in rows:
+        if not raw_censorship:
+            continue
         slide = slide.removesuffix('.svs')
         if not case or not slide:
             raise ValueError(f'{csv_path}: case_id and {slide_column} must be filled in')
@@ -130,22 +136,13 @@ def split_patients(patients, val_fraction, test_fraction, seed):
 
 
 def load_fold(path, patients):
-    with path.open(newline='', encoding='utf-8-sig') as file:
-        reader = csv.DictReader(file)
-        if not {'train', 'val'}.issubset(reader.fieldnames or []):
-            raise ValueError(f'{path}: expected train and val columns')
-        train_ids, val_ids = [], []
-        for row in reader:
-            for column, ids in (('train', train_ids), ('val', val_ids)):
-                if case := (row[column] or '').strip():
-                    ids.append(case)
-
-    if not train_ids or not val_ids:
-        raise ValueError(f'{path}: train and val must both contain patients')
-    if len(set(train_ids + val_ids)) != len(train_ids) + len(val_ids):
-        raise ValueError(f'{path}: duplicate patient IDs within or across train and val')
+    train_ids, val_ids = read_fold(path)
     if missing := set(train_ids + val_ids) - patients.keys():
-        raise ValueError(f'{path}: {len(missing)} patients lack survival data or features, e.g. {min(missing)}')
+        print(f'{path}: skipped {len(missing)} patients without survival labels or features', file=sys.stderr)
+        train_ids = [case for case in train_ids if case in patients]
+        val_ids = [case for case in val_ids if case in patients]
+    if not train_ids or not val_ids:
+        raise ValueError(f'{path}: train and val must both contain patients with survival labels and features')
     return train_ids, val_ids, []
 
 
@@ -239,7 +236,7 @@ def main():
     parser.add_argument('--fold', type=int, choices=range(1, 6),
                         help='Train or evaluate only this fold with --split-mode 5foldcv.')
     args = parser.parse_args()
-    data_dir = resolve_dataset_paths(parser, args, 'tcga_blca_all_clean.csv', 'survival_best_share_noresi.pt')
+    data_dir = resolve_dataset_paths(parser, args, 'survival_labels.csv', 'survival_best_share_noresi.pt')
     if min(args.epochs, args.batch_size, args.patience) < 1 or args.num_bins < 2:
         parser.error('Use positive --epochs, --batch-size and --patience, and --num-bins >= 2')
     if args.num_workers < 0:
@@ -259,7 +256,7 @@ def main():
         config_dict = None if args.eval_only else json.loads(args.config.read_text())['perceiver_config']
         if five_fold:
             fold_numbers = [args.fold] if args.fold is not None else range(1, 6)
-            folds = [(fold, load_fold(data_dir / f'splits_{fold - 1}.csv', patients))
+            folds = [(fold, load_fold(data_dir / f'survival_splits_{fold - 1}.csv', patients))
                      for fold in fold_numbers]
             scores = []
             for fold, split in folds:
@@ -341,13 +338,8 @@ def run_split(args, patients, output, config_dict, split):
         best_score, stale_epochs = -math.inf, 0
         for epoch in range(1, args.epochs + 1):
             prefix = f'{epoch:02d}/{args.epochs:02d}'
-            # collect similarity between latent queries and input tokens
-            perceiver.collect_qsim = True
-            run_epoch(model, train_loader, device, f'{prefix} Train', optimizer)
-            perceiver.collect_qsim = False
-            with qsim_path.open('a', newline='') as file:
-                csv.writer(file).writerow(np.mean(perceiver.qsim, axis=0))
-            perceiver.qsim.clear()
+            with collect_query_similarity(perceiver, qsim_path):
+                run_epoch(model, train_loader, device, f'{prefix} Train', optimizer)
             # torch.save(latents.detach().cpu(), latent_dir / f'epoch_{epoch:03d}.pt')
             val_loss, val_c_index = run_epoch(model, val_loader, device, f'{prefix} Val')
             metrics = f'{prefix} Val loss: {val_loss:.4f} | Val C-index: {val_c_index:.4f}'

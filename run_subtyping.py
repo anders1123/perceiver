@@ -5,9 +5,11 @@ import math
 import random
 import sys
 from collections import defaultdict
+from contextlib import contextmanager
 from pathlib import Path
-from tempfile import mkdtemp
+from statistics import mean, pstdev
 
+import numpy as np
 import torch
 from torch import nn
 from torch.nn.utils.rnn import pad_sequence
@@ -65,21 +67,22 @@ def collate_slides(batch):
     return tiles, mask, torch.tensor(labels)
 
 
-def load_slides(csv_path, features_root, extractor, label_column):
+def load_slides(csv_path, features_root, extractor, label_column, *, by_patient=False):
     with csv_path.open(newline='', encoding='utf-8-sig') as file:
         reader = csv.DictReader(file)
         columns = set(reader.fieldnames or [])
         slide_column = 'slide_id' if 'slide_id' in columns else 'slide'
-        required = {'case_id', slide_column, label_column}
+        case_column = 'patient_id' if by_patient and 'patient_id' in columns else 'case_id'
+        required = {case_column, slide_column, label_column}
         if missing := required - columns:
             raise ValueError(f'{csv_path}: missing columns {", ".join(sorted(missing))}')
         rows = [
-            tuple((row[key] or '').strip() for key in ('case_id', slide_column, label_column))
+            tuple((row[key] or '').strip() for key in (case_column, slide_column, label_column))
             for row in reader
         ]
 
     if any(not all(row) for row in rows):
-        raise ValueError(f'{csv_path}: case_id, {slide_column} and {label_column} must all be filled in')
+        raise ValueError(f'{csv_path}: {case_column}, {slide_column} and {label_column} must all be filled in')
     classes = sorted({label for _, _, label in rows})
     if len(classes) < 2:
         raise ValueError(
@@ -134,6 +137,45 @@ def split_cases(cases, case_labels, classes, val_fraction, test_fraction, seed):
         test.extend(group[n_val:n_val + n_test])
         train.extend(group[n_val + n_test:])
     return train, val, test
+
+
+def read_fold(path, *, include_test=False):
+    with path.open(newline='', encoding='utf-8-sig') as file:
+        reader = csv.DictReader(file)
+        fields = reader.fieldnames or []
+        if not {'train', 'val'}.issubset(fields):
+            raise ValueError(f'{path}: expected train and val columns')
+        columns = ('train', 'val', 'test') if include_test and 'test' in fields else ('train', 'val')
+        groups = {column: [] for column in columns}
+        for row in reader:
+            for column, ids in groups.items():
+                if case := (row[column] or '').strip():
+                    ids.append(case)
+
+    all_ids = [case for ids in groups.values() for case in ids]
+    if any(not ids for ids in groups.values()):
+        raise ValueError(f'{path}: {", ".join(columns)} must each contain patients')
+    if len(set(all_ids)) != len(all_ids):
+        raise ValueError(f'{path}: duplicate patient IDs within or across {", ".join(columns)}')
+    train_ids, val_ids = groups['train'], groups['val']
+    if include_test:
+        return train_ids, val_ids, groups.get('test', [])
+    return train_ids, val_ids
+
+
+def load_subtyping_fold(path, cases):
+    train_ids, val_ids, test_ids = read_fold(path, include_test=True)
+    has_test = bool(test_ids)
+    if missing := set(train_ids + val_ids + test_ids) - cases.keys():
+        print(f'{path}: skipped {len(missing)} patients without labeled subtype features', file=sys.stderr)
+        train_ids = [case for case in train_ids if case in cases]
+        val_ids = [case for case in val_ids if case in cases]
+        test_ids = [case for case in test_ids if case in cases]
+    if not train_ids or not val_ids:
+        raise ValueError(f'{path}: train and val must both contain patients with labeled subtype features')
+    if has_test and not test_ids:
+        raise ValueError(f'{path}: test must contain patients with labeled subtype features')
+    return train_ids, val_ids, test_ids
 
 
 class SlideClassifier(nn.Module):
@@ -207,16 +249,20 @@ def run_epoch(model, loader, device, description, optimizer=None, positive_index
     }
 
 
+@contextmanager
+def collect_query_similarity(perceiver, path):
+    perceiver.collect_qsim = True
+    try:
+        yield
+        with path.open('a', newline='') as file:
+            csv.writer(file).writerow(np.mean(perceiver.qsim, axis=0))
+    finally:
+        perceiver.collect_qsim = False
+        perceiver.qsim.clear()
+
+
 def print_run_config(stage, config, args, **settings):
-    if stage == 'Train':
-        run_args = vars(args)
-    else:
-        run_args = {
-            key: getattr(args, key) for key in (
-                'csv', 'features_root', 'extractor', 'batch_size', 'num_workers', 'seed', 'device',
-            )
-        }
-    payload = {'perceiver_config': config.to_diff_dict(), 'hyperparameters': {**run_args, **settings}}
+    payload = {'perceiver_config': config.to_diff_dict(), 'hyperparameters': {**vars(args), **settings}}
     print(f'{stage} configuration\n{json.dumps(payload, indent=2, default=str)}', flush=True)
 
 
@@ -245,48 +291,92 @@ def main():
     parser.add_argument('--label-column', default='label', help='CSV column with subtype labels.')
     parser.add_argument('--positive-label', help='Positive class for PR-AUC. Defaults to the last '
                         'class in sorted order for binary labels, or macro PR-AUC for multiclass.')
+    parser.add_argument('--split-mode', choices=('holdout', '5foldcv'), default='holdout',
+                        help='Use the random holdout or the five predefined dataset folds.')
     parser.add_argument('--val-fraction', type=float, default=0.15, help='Fraction of cases for validation.')
     parser.add_argument('--test-fraction', type=float, default=0.15, help='Fraction of cases for testing.')
     parser.add_argument('--batch-size', type=int, default=1)
     parser.add_argument('--mean-pool', action=argparse.BooleanOptionalAction,
                         help='Average all output latents. Defaults to off for training or the saved mode for evaluation.')
     parser.add_argument('--epochs', type=int, default=50)
-    parser.add_argument('--patience', type=int, default=30, help='Epochs without lower validation loss.')
+    parser.add_argument('--patience', type=int, default=30, help='Holdout epochs without lower validation loss.')
     parser.add_argument('--lr', type=float, default=1e-4)
     parser.add_argument('--weight-decay', type=float, default=1e-2)
     parser.add_argument('--num-workers', type=int, default=0)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     parser.add_argument('--output', type=Path, help='Override the checkpoint path under TCGA/<dataset>.')
-    parser.add_argument('--eval-only', action='store_true', help='Load --output and evaluate its test cases.')
+    parser.add_argument('--eval-only', '--eval_only', action='store_true',
+                        help='Evaluate saved test sets, or saved validation sets for folds without a test set.')
+    parser.add_argument('--fold', type=int, choices=range(1, 6),
+                        help='Train or evaluate only this fold with --split-mode 5foldcv.')
     args = parser.parse_args()
-    resolve_dataset_paths(parser, args, 'papillary_non_papillary_subtype.csv', 'subtyping_best_share.pt')
+    data_dir = resolve_dataset_paths(parser, args, 'subtyping_labels.csv', 'subtyping_best_share.pt')
     if min(args.epochs, args.batch_size, args.patience) < 1:
         parser.error('--epochs, --batch-size and --patience must be positive')
     if args.num_workers < 0:
         parser.error('--num-workers must be nonnegative')
-    if not (0 < args.val_fraction and 0 < args.test_fraction and args.val_fraction + args.test_fraction < 1):
+    five_fold = args.split_mode == '5foldcv'
+    if args.fold is not None and not five_fold:
+        parser.error('--fold requires --split-mode 5foldcv')
+    if not five_fold and not (
+        0 < args.val_fraction and 0 < args.test_fraction and args.val_fraction + args.test_fraction < 1
+    ):
         parser.error('Validation and test fractions must be positive and sum to less than 1')
 
     try:
-        checkpoint = torch.load(args.output, map_location='cpu', weights_only=True) if args.eval_only else None
-        if checkpoint is not None and not checkpoint.get('test_ids'):
-            raise ValueError('Checkpoint has no held-out test case IDs. Retrain with a test split before evaluation.')
-        cases, case_labels, classes = load_slides(args.csv, args.features_root, args.extractor, args.label_column)
-        if checkpoint is not None:
-            if checkpoint['classes'] != classes:
-                raise ValueError('Checkpoint classes do not match the CSV classes')
-            config_dict = checkpoint['perceiver_config']
-            test_ids = checkpoint['test_ids']
-            if missing := set(test_ids) - cases.keys():
-                raise ValueError(f'Missing {len(missing)} test cases from checkpoint, e.g. {min(missing)}')
+        cases, case_labels, classes = load_slides(
+            args.csv, args.features_root, args.extractor, args.label_column, by_patient=five_fold,
+        )
+        config_dict = None if args.eval_only else json.loads(args.config.read_text())['perceiver_config']
+        if five_fold:
+            fold_numbers = [args.fold] if args.fold is not None else range(1, 6)
+            split_prefix = 'subtyping_splits'
+            if args.dataset == DEFAULT_DATASET and not any(data_dir.glob('subtyping_splits_[0-4].csv')):
+                # BLCA shares its folds between subtyping and survival.
+                split_prefix = 'survival_splits'
+            folds = [(fold, load_subtyping_fold(data_dir / f'{split_prefix}_{fold - 1}.csv', cases))
+                     for fold in fold_numbers]
+            test_modes = {bool(split[2]) for _, split in folds}
+            if len(test_modes) > 1:
+                raise ValueError('All selected folds must use the same train/val or train/val/test format')
+            scores = []
+            for fold, split in folds:
+                output = args.output.with_name(f'{args.output.stem}_fold{fold}{args.output.suffix}')
+                print(f'Fold {fold}/5 | checkpoint: {output}', flush=True)
+                scores.append(run_split(args, cases, case_labels, classes, output, config_dict, split))
+            if args.fold is None:
+                stage = 'test' if True in test_modes else 'validation'
+                print(f'5-fold {stage} PR-AUC: mean {mean(scores):.4f} | std {pstdev(scores):.4f}')
         else:
-            config_dict = json.loads(args.config.read_text())['perceiver_config']
-            train_ids, val_ids, test_ids = split_cases(
-                cases, case_labels, classes, args.val_fraction, args.test_fraction, args.seed
+            split = None if args.eval_only else split_cases(
+                cases, case_labels, classes, args.val_fraction, args.test_fraction, args.seed,
             )
+            run_split(args, cases, case_labels, classes, args.output, config_dict, split)
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
+
+
+def run_split(args, cases, case_labels, classes, output, config_dict, split):
+    five_fold = args.split_mode == '5foldcv'
+    has_test = not five_fold or bool(split[2])
+    eval_stage, eval_key = ('Test', 'test_ids') if has_test else ('Val', 'val_ids')
+    checkpoint = torch.load(output, map_location='cpu', weights_only=True) if args.eval_only else None
+    if checkpoint is not None:
+        if not (eval_ids := checkpoint.get(eval_key)):
+            if not has_test:
+                raise ValueError(f'{output}: checkpoint has no validation patient IDs')
+            raise ValueError('Checkpoint has no held-out test case IDs. Retrain with a test split before evaluation.')
+        if checkpoint['classes'] != classes:
+            raise ValueError('Checkpoint classes do not match the CSV classes')
+        config_dict = checkpoint['perceiver_config']
+        if missing := set(eval_ids) - cases.keys():
+            raise ValueError(f'Missing {len(missing)} {eval_stage.lower()} cases from checkpoint, e.g. {min(missing)}')
+        if five_fold and set(eval_ids) != set(split[2] if has_test else split[1]):
+            raise ValueError(f'{output}: saved {eval_stage.lower()} IDs do not match the fold CSV after filtering')
+    else:
+        train_ids, val_ids, test_ids = split
+        eval_ids = test_ids if has_test else val_ids
 
     positive_label = args.positive_label
     if positive_label is None:
@@ -295,7 +385,7 @@ def main():
         elif len(classes) == 2:
             positive_label = classes[-1]
     if positive_label is not None and positive_label not in classes:
-        parser.error(f'--positive-label must be one of {classes}')
+        raise ValueError(f'--positive-label must be one of {classes}')
     positive_index = None if positive_label is None else classes.index(positive_label)
 
     torch.manual_seed(args.seed)
@@ -304,6 +394,8 @@ def main():
     default_mean_pool = checkpoint.get('mean_pool', False) if checkpoint is not None else False
     mean_pool = default_mean_pool if args.mean_pool is None else args.mean_pool
     model = SlideClassifier(config, len(classes), mean_pool=mean_pool).to(device)
+    perceiver = model.encoder.perceiver
+    perceiver.collect_qsim = False
     run_settings = dict(mean_pool=mean_pool, label_column=args.label_column,
                         positive_label=positive_label, classes=classes)
     class_indices = {label: index for index, label in enumerate(classes)}
@@ -319,58 +411,66 @@ def main():
         dataset = SlideDataset(slides, config.context_dim)
         return DataLoader(dataset, shuffle=training, **loader_options)
 
-    test_loader = make_loader(test_ids)
+    eval_loader = make_loader(eval_ids)
     if checkpoint is None:
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
-        print_run_config('Train', config, args, optimizer=type(optimizer).__name__, **run_settings)
+        print_run_config('Train', config, args, checkpoint=output, optimizer=type(optimizer).__name__, **run_settings)
         train_loader = make_loader(train_ids, training=True)
-        val_loader = make_loader(val_ids)
+        val_loader = make_loader(val_ids) if has_test else eval_loader
 
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        latent_dir = Path(mkdtemp(prefix=f'{args.output.stem}_latents_', dir=args.output.parent))
-        latents = model.encoder.perceiver.latents
-        torch.save(latents.detach().cpu(), latent_dir / 'epoch_000.pt')
-        print(f'Latent query snapshots: {latent_dir}')
-        print(
-            f'{len(train_ids)} train / {len(val_ids)} val / {len(test_ids)} test cases | '
-            f'{len(train_loader.dataset)} train / {len(val_loader.dataset)} val / '
-            f'{len(test_loader.dataset)} test slides | classes: {classes} | {device}'
-        )
+        output.parent.mkdir(parents=True, exist_ok=True)
+        qsim_path = output.with_name(f'{output.stem}_qsim.csv')
+        qsim_path.write_text('')
+        print(f'Training query similarity: {qsim_path}')
+        case_counts = f'{len(train_ids)} train / {len(val_ids)} val'
+        slide_counts = f'{len(train_loader.dataset)} train / {len(val_loader.dataset)} val'
+        if has_test:
+            case_counts += f' / {len(test_ids)} test'
+            slide_counts += f' / {len(eval_loader.dataset)} test'
+        print(f'{case_counts} cases | {slide_counts} slides | classes: {classes} | {device}')
         print(f'PR-AUC: {positive_label or "macro one-vs-rest"}')
-        best_loss, stale_epochs = float('inf'), 0
+        best_score, stale_epochs = -math.inf, 0
         for epoch in range(1, args.epochs + 1):
             prefix = f'{epoch:02d}/{args.epochs:02d}'
-            run_epoch(model, train_loader, device, f'{prefix} Train', optimizer)
-            torch.save(latents.detach().cpu(), latent_dir / f'epoch_{epoch:03d}.pt')
+            with collect_query_similarity(perceiver, qsim_path):
+                run_epoch(model, train_loader, device, f'{prefix} Train', optimizer)
             val_loss, val_metrics = run_epoch(
                 model, val_loader, device, f'{prefix} Val', positive_index=positive_index
             )
             print(f"{prefix} Val PR-AUC: {val_metrics['pr_auc']:.4f}")
-            if val_loss < best_loss:
-                best_loss, stale_epochs = val_loss, 0
+            score = val_metrics['pr_auc'] if five_fold else -val_loss
+            if five_fold and not math.isfinite(score):
+                raise ValueError(f'{output}: validation PR-AUC is undefined')
+            if score > best_score:
+                best_score, best_loss, stale_epochs = score, val_loss, 0
                 best_epoch, best_metrics = epoch, val_metrics
                 print(f'Best model saved at epoch {epoch}.')
                 torch.save(
                     {
                         'model': model.state_dict(), 'classes': classes, 'perceiver_config': config_dict,
                         'epoch': epoch, 'val_loss': val_loss, 'positive_label': positive_label,
-                        'test_ids': test_ids, 'mean_pool': mean_pool,
+                        'val_ids': val_ids, 'test_ids': test_ids, 'mean_pool': mean_pool,
                         **{f'val_{metric}': value for metric, value in val_metrics.items()},
                     },
-                    args.output,
+                    output,
                 )
-            else:
+            elif not five_fold:
                 stale_epochs += 1
                 if stale_epochs >= args.patience:
                     print(f'Early stopping at epoch {epoch}.')
                     break
-        print_evaluation('Val', best_epoch, best_loss, best_metrics, args.output)
-        checkpoint = torch.load(args.output, map_location='cpu', weights_only=True)
+        print_evaluation('Val', best_epoch, best_loss, best_metrics, output)
+        if not has_test:
+            return best_score
+        checkpoint = torch.load(output, map_location='cpu', weights_only=True)
 
     model.load_state_dict(checkpoint['model'])
-    print_run_config('Test', config, args, checkpoint=args.output, checkpoint_epoch=checkpoint['epoch'], **run_settings)
-    test_loss, test_metrics = run_epoch(model, test_loader, device, 'Test', positive_index=positive_index)
-    print_evaluation('Test', checkpoint['epoch'], test_loss, test_metrics, args.output)
+    print_run_config(eval_stage, config, args, checkpoint=output, checkpoint_epoch=checkpoint['epoch'], **run_settings)
+    eval_loss, eval_metrics = run_epoch(model, eval_loader, device, eval_stage, positive_index=positive_index)
+    if five_fold and not math.isfinite(eval_metrics['pr_auc']):
+        raise ValueError(f'{output}: {eval_stage.lower()} PR-AUC is undefined')
+    print_evaluation(eval_stage, checkpoint['epoch'], eval_loss, eval_metrics, output)
+    return eval_metrics['pr_auc']
 
 
 if __name__ == '__main__':

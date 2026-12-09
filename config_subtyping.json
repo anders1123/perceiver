@@ -37,7 +37,7 @@
   "perceiver_config": {
     "context_dim": 768,
     "latent_dim": 1280,
-    "latent_seq": 512,
+    "latent_seq": 16,
     "mhsa_heads": 8,
     "mlp_activation": "geglu",
     "mlp_mult": 1,

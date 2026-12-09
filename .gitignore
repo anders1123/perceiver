@@ -10,3 +10,7 @@ model.safetensors
 /checkpoints/
 /data/
 /TCGA/
+
+# 保留标签
+
+!/data/**/*.csv

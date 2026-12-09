@@ -1,16 +1,21 @@
 # Editted by Qiuyang
 
-Subtyping splits cases by subtype into approximately 70% training, 15% validation, and 15% test. All slides from a case stay together. Training selects the best checkpoint by validation loss and then evaluates it on the test set.
+By default, subtyping splits cases by subtype into approximately 70% training, 15% validation, and 15% test. All slides from a case stay together. Training selects the best checkpoint by validation loss and then evaluates it on the test set.
 
 ```bash
 nohup python -u run_subtyping.py --dataset TCGA-BLCA-20X > subtyping_train_share.txt 2>&1 < /dev/null &
 python run_subtyping.py --dataset TCGA-BLCA-20X --eval-only
+python run_subtyping.py --dataset TCGA-BLCA-20X --split-mode 5foldcv
+python run_subtyping.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --fold 2 --eval-only
+python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv
 python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv
 ```
 
-Both training scripts default to `--dataset TCGA-BLCA-20X`. They read inputs from `data/<dataset>` when it exists and from `TCGA/<dataset>` otherwise. The default checkpoint directory is `TCGA/<dataset>/`, including all five survival fold checkpoints. Use `--csv` for a different label file and `--output` to specify a checkpoint path, including when evaluating an existing checkpoint.
+Both training scripts default to `--dataset TCGA-BLCA-20X`. They read inputs from `data/<dataset>` when it exists and from `TCGA/<dataset>` otherwise. The default checkpoint directory is `TCGA/<dataset>/`. Use `--csv` for a different label file and `--output` to specify a checkpoint path. In five-fold mode, each checkpoint name ends in `_fold1.pt` through `_fold5.pt` with the default `.pt` extension.
 
-`--eval-only` uses the test case IDs saved in the checkpoint. Checkpoints from the previous train/validation workflow require retraining for held-out test evaluation.
+Subtyping reads `subtyping_labels.csv` and uses `subtyping_splits_0.csv` through `subtyping_splits_4.csv` in five-fold mode. BLCA subtyping also accepts the shared `survival_splits_0.csv` through `survival_splits_4.csv` when dedicated subtyping splits are absent. Survival reads `survival_labels.csv` and uses the `survival_splits_*.csv` files. Use `--fold 1` through `--fold 5` to run one fold.
+
+Subtyping five-fold mode groups slides by `patient_id` when available and selects each fold's checkpoint by validation PR-AUC. For folds with a test set, it evaluates the best checkpoint on that set and summarizes test PR-AUC across folds. For folds with train and validation sets, it summarizes validation PR-AUC. `--eval-only` uses the saved test IDs for holdout and three-way folds, and the saved validation IDs for two-way folds.
 
 
 
