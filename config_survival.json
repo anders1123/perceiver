@@ -42,7 +42,7 @@
     "mlp_activation": "geglu",
     "mlp_mult": 1,
     "model_type": "perceiver",
-    "perceiver_depth": 8,
+    "perceiver_depth": 1,
     "share_tf_start_layer": 0,
     "share_xattn_start_layer": 1,
     "transformer_depth": 6,
