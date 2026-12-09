@@ -1,0 +1,45 @@
+{
+    // 使用 IntelliSense 了解相关属性。 
+    // 悬停以查看现有属性的描述。
+    // 欲了解更多信息，请访问: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Python 调试程序: Prism 推理",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/example_inference.py",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "justMyCode": false
+        },
+        {
+            "name": "Python 调试程序: Query Debug Survival",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/run_survival.py",
+            "args": ["--split-mode","5foldcv","--eval-only","--fold","1","--output", "${workspaceFolder}/checkpoints/survival_5fold_block8.pt"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            // "env": {
+            //     "PYDEVD_WARN_EVALUATION_TIMEOUT": "300",
+            //     "PYDEVD_UNBLOCK_THREADS_TIMEOUT": "5",
+            //     "PERCEIVER_DEBUG": "false"
+            // }
+        },
+        {
+            "name": "Python 调试程序: Query Debug Subtyping",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/run_subtyping.py",
+            "args": ["--eval-only", "--output", "${workspaceFolder}/checkpoints/subtyping_best_share.pt"],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            // "env": {
+            //     "PYDEVD_WARN_EVALUATION_TIMEOUT": "300",
+            //     "PYDEVD_UNBLOCK_THREADS_TIMEOUT": "5",
+            //     "PERCEIVER_DEBUG": "false"
+            // }
+        }
+    ]
+}
