@@ -29,8 +29,8 @@ DEFAULT_DATASET = 'TCGA-BLCA-20X'
 
 
 def resolve_dataset_paths(parser, args, csv_name, checkpoint_name):
-    if not args.dataset or args.dataset == '..' or Path(args.dataset).name != args.dataset:
-        parser.error('--dataset must be a directory name')
+    if not args.dataset.strip() or args.dataset == '..' or Path(args.dataset).name != args.dataset:
+        parser.error('--dataset must be a non-empty directory name')
     output_dir = ROOT / 'TCGA' / args.dataset
     data_dir = ROOT / 'data' / args.dataset
     if not data_dir.is_dir():
@@ -38,6 +38,11 @@ def resolve_dataset_paths(parser, args, csv_name, checkpoint_name):
     args.csv = args.csv or data_dir / csv_name
     args.features_root = args.features_root or data_dir
     args.output = args.output or output_dir / checkpoint_name
+    if args.output.parent == Path('.'):
+        args.output = output_dir / args.output
+    prefix = checkpoint_name.split('_', 1)[0] + '_'
+    if not args.output.name.startswith(prefix):
+        args.output = args.output.with_name(prefix + args.output.name)
     return data_dir
 
 
