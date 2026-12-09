@@ -1,6 +1,7 @@
 # 忽略当前目录下所有 txt 和 csv 文件
 /*.txt
 /*.csv
+/*.png
 
 model.safetensors
 
