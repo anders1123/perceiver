@@ -7,6 +7,7 @@
 /*.txt
 /*.csv
 /*.png
+__pycache__/*
 
 model.safetensors
 
