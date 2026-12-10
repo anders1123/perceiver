@@ -8,6 +8,7 @@
 /*.csv
 /*.png
 __pycache__/*
+survival_yjx/__pycache__/*
 
 model.safetensors
 

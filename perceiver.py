@@ -19,7 +19,7 @@ else:
 env = Env()
 
 PERCEIVER_MEM_EFF_ATTN: bool = env.bool('PERCEIVER_MEM_EFF_ATTN', default=False)
-PERCEIVER_DEBUG = env.bool('PERCEIVER_DEBUG', default=True)
+PERCEIVER_DEBUG = env.bool('PERCEIVER_DEBUG', default=False)
 if PERCEIVER_MEM_EFF_ATTN:
     warnings.warn('Perceiver: using memory-efficient attention')
 
@@ -285,7 +285,7 @@ class Perceiver(nn.Module):
         self.mhsa_heads = mhsa_heads
 
         latent_weights = torch.randn(latent_seq, latent_dim)
-        self.latents = latent_weights
+        self.latents = nn.Parameter(latent_weights)
 
         # inspired by lucidrains Perceiver repo
 
