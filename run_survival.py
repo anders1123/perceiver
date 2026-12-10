@@ -229,7 +229,7 @@ def main():
                         help='Holdout epochs without lower validation loss.')
     parser.add_argument('--lr', type=float, default=1e-4)
     parser.add_argument('--weight-decay', type=float, default=1e-2)
-    parser.add_argument('--num-workers', type=int, default=0)
+    parser.add_argument('--num-workers', type=int, default=4)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     parser.add_argument('--output', type=Path, help='Override the checkpoint path under TCGA/<dataset>.')
@@ -241,8 +241,6 @@ def main():
     data_dir = resolve_dataset_paths(parser, args, 'survival_labels.csv', 'survival_best_share_noresi.pt')
     if min(args.epochs, args.batch_size, args.patience) < 1 or args.num_bins < 2:
         parser.error('Use positive --epochs, --batch-size and --patience, and --num-bins >= 2')
-    if args.num_workers < 0:
-        parser.error('--num-workers must be nonnegative')
     five_fold = args.split_mode == '5foldcv'
     if args.fold is not None and not five_fold:
         parser.error('--fold requires --split-mode 5foldcv')
@@ -326,9 +324,9 @@ def run_split(args, patients, output, config_dict, split):
 
         output.parent.mkdir(parents=True, exist_ok=True)
         # collect similarity between latent queries and input tokens
-        qsim_path = output.with_name(f'{output.stem}_qsim.csv')
-        qsim_path.write_text('')
-        print(f'Training query similarity: {qsim_path}')
+        # qsim_path = output.with_name(f'{output.stem}_qsim.csv')
+        # qsim_path.write_text('')
+        # print(f'Training query similarity: {qsim_path}')
         # latent_dir = Path(mkdtemp(prefix=f'{output.stem}_latents_', dir=output.parent))
         # latents = model.encoder.perceiver.latents
         # torch.save(latents.detach().cpu(), latent_dir / 'epoch_000.pt')
@@ -340,8 +338,8 @@ def run_split(args, patients, output, config_dict, split):
         best_score, stale_epochs = -math.inf, 0
         for epoch in range(1, args.epochs + 1):
             prefix = f'{epoch:02d}/{args.epochs:02d}'
-            with collect_query_similarity(perceiver, qsim_path):
-                run_epoch(model, train_loader, device, f'{prefix} Train', optimizer)
+            # with collect_query_similarity(perceiver, qsim_path):
+            run_epoch(model, train_loader, device, f'{prefix} Train', optimizer)
             # torch.save(latents.detach().cpu(), latent_dir / f'epoch_{epoch:03d}.pt')
             val_loss, val_c_index = run_epoch(model, val_loader, device, f'{prefix} Val')
             metrics = f'{prefix} Val loss: {val_loss:.4f} | Val C-index: {val_c_index:.4f}'
