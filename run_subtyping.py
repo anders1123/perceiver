@@ -2,6 +2,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import random
 import sys
 from collections import defaultdict
@@ -72,6 +73,18 @@ def collate_slides(batch):
     return tiles, mask, torch.tensor(labels)
 
 
+def iter_feature_files(features_root, extractor):
+    visited = set()
+    for directory, subdirs, _ in os.walk(features_root, followlinks=True):
+        directory = Path(directory)
+        target = directory.resolve()
+        if target in visited:
+            subdirs.clear()
+            continue
+        visited.add(target)
+        yield from directory.glob(f'features/{extractor}/*.pt')
+
+
 def load_slides(csv_path, features_root, extractor, label_column, *, by_patient=False):
     with csv_path.open(newline='', encoding='utf-8-sig') as file:
         reader = csv.DictReader(file)
@@ -96,7 +109,7 @@ def load_slides(csv_path, features_root, extractor, label_column, *, by_patient=
         )
 
     paths = {}
-    for path in features_root.rglob(f'features/{extractor}/*.pt'):
+    for path in iter_feature_files(features_root, extractor):
         slide = path.stem.removesuffix('.svs')
         if slide in paths:
             raise ValueError(f'Duplicate feature files for {slide}: {paths[slide]} and {path}')

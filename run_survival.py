@@ -17,14 +17,16 @@ from tqdm import tqdm
 if __package__:
     from .configuring_prism import PerceiverConfig
     from .run_subtyping import (
-        DEFAULT_DATASET, SlideClassifier, collect_query_similarity, print_run_config, read_fold, resolve_dataset_paths,
+        DEFAULT_DATASET, SlideClassifier, collect_query_similarity, iter_feature_files, print_run_config, read_fold,
+        resolve_dataset_paths,
     )
     from .survival_yjx.loss import discrete_time_survival_loss
     from .survival_yjx.metric import risk_from_logits
 else:
     from configuring_prism import PerceiverConfig
     from run_subtyping import (
-        DEFAULT_DATASET, SlideClassifier, collect_query_similarity, print_run_config, read_fold, resolve_dataset_paths,
+        DEFAULT_DATASET, SlideClassifier, collect_query_similarity, iter_feature_files, print_run_config, read_fold,
+        resolve_dataset_paths,
     )
     from survival_yjx.loss import discrete_time_survival_loss
     from survival_yjx.metric import risk_from_logits
@@ -78,7 +80,7 @@ def load_patients(csv_path, features_root, extractor, time_column, censorship_co
         ]
 
     paths = {}
-    for path in features_root.rglob(f'features/{extractor}/*.pt'):
+    for path in iter_feature_files(features_root, extractor):
         slide = path.stem.removesuffix('.svs')
         if slide in paths:
             raise ValueError(f'Duplicate feature files for {slide}: {paths[slide]} and {path}')

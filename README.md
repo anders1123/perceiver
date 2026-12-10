@@ -9,6 +9,17 @@ python run_subtyping.py --dataset TCGA-BLCA-20X --split-mode 5foldcv
 python run_subtyping.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --fold 2 --eval-only
 python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv
 python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv
+
+
+# to do list 
+
+nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > survival_crc_block1.txt 2>&1 < /dev/null &
+nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > subtyping_crc_block1.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > survival_crc_block8.txt 2>&1 < /dev/null &
+nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > subtyping_crc_block8.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block1 > survival_blca_block1.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block8 > survival_blca_block8.txt 2>&1 < /dev/null &
+
 ```
 
 Both training scripts default to `--dataset TCGA-BLCA-20X`. They read inputs from `data/<dataset>` when it exists and from `TCGA/<dataset>` otherwise. The default checkpoint directory is `TCGA/<dataset>/`. Use `--csv` for a different label file and `--output` to specify a checkpoint path. In five-fold mode, each checkpoint name ends in `_fold1.pt` through `_fold5.pt` with the default `.pt` extension.
