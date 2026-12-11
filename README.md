@@ -1,9 +1,10 @@
 # Editted by Qiuyang
 
-By default, subtyping splits cases by subtype into approximately 70% training, 15% validation, and 15% test. All slides from a case stay together. Training selects the best checkpoint by validation loss and then evaluates it on the test set.
+By default, subtyping splits cases by subtype into approximately 70% training, 15% validation, and 15% test. All slides from a case stay together.
 
 ```bash
-nohup python -u run_subtyping.py --dataset TCGA-BLCA-20X > subtyping_train_share.txt 2>&1 < /dev/null &
+mkdir -p outputs
+nohup python -u run_subtyping.py --dataset TCGA-BLCA-20X > outputs/subtyping_train_share.txt 2>&1 < /dev/null &
 python run_subtyping.py --dataset TCGA-BLCA-20X --eval-only
 python run_subtyping.py --dataset TCGA-BLCA-20X --split-mode 5foldcv
 python run_subtyping.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --fold 2 --eval-only
@@ -13,20 +14,22 @@ python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv
 
 # to do list 
 
-nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > survival_crc_block1.txt 2>&1 < /dev/null &
-nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > subtyping_crc_block1.txt 2>&1 < /dev/null &
-nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > survival_crc_block8.txt 2>&1 < /dev/null &
-nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > subtyping_crc_block8.txt 2>&1 < /dev/null &
-nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block1 > survival_blca_block1.txt 2>&1 < /dev/null &
-nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block8 > survival_blca_block8.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > outputs/survival_crc_block1.txt 2>&1 < /dev/null &
+nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > outputs/subtyping_crc_block1.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > outputs/survival_crc_block8.txt 2>&1 < /dev/null &
+nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > outputs/subtyping_crc_block8.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block1 > outputs/survival_blca_block1.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block8 > outputs/survival_blca_block8.txt 2>&1 < /dev/null &
 
 ```
 
-Both training scripts default to `--dataset TCGA-BLCA-20X`. They read inputs from `data/<dataset>` when it exists and from `TCGA/<dataset>` otherwise. The default checkpoint directory is `TCGA/<dataset>/`. Use `--csv` for a different label file and `--output` to specify a checkpoint path. In five-fold mode, each checkpoint name ends in `_fold1.pt` through `_fold5.pt` with the default `.pt` extension.
+Both training scripts default to `--dataset TCGA-BLCA-20X`. They read inputs from `data/<dataset>` when it exists and from `TCGA/<dataset>` otherwise. Use `--csv` for a different label file. With a run name such as `--output block1`, checkpoints go to `checkpoints/<dataset>/<task>_<mode>_block1_foldN.pt`, where `<mode>` is `5fold` or `holdout`. Holdout uses `fold1`. An `--output` value containing a directory overrides the checkpoint base path, including for evaluating older runs.
 
 Subtyping reads `subtyping_labels.csv` and uses `subtyping_splits_0.csv` through `subtyping_splits_4.csv` in five-fold mode. BLCA subtyping also accepts the shared `survival_splits_0.csv` through `survival_splits_4.csv` when dedicated subtyping splits are absent. Survival reads `survival_labels.csv` and uses the `survival_splits_*.csv` files. Use `--fold 1` through `--fold 5` to run one fold.
 
-Subtyping five-fold mode groups slides by `patient_id` when available and selects each fold's checkpoint by validation PR-AUC. For folds with a test set, it evaluates the best checkpoint on that set and summarizes test PR-AUC across folds. For folds with train and validation sets, it summarizes validation PR-AUC. `--eval-only` uses the saved test IDs for holdout and three-way folds, and the saved validation IDs for two-way folds.
+Subtyping five-fold mode groups slides by `patient_id` when available. Both tasks save two checkpoints per split. The primary output uses the highest validation PR-AUC for subtyping or C-index for survival. The checkpoint with the lowest validation loss adds `_best_loss` before the file extension. Both criteria start at the epoch set by `--min-epochs`, which defaults to epoch 15 and includes that epoch. Early stopping is off by default. Enable it with `--early-stopping` and set `--patience` to control how many eligible epochs without validation metric improvement are allowed.
+
+Both scripts write epoch results to `outputs/<dataset>/<task>_<mode>_<run>/training_log.csv`. A single-fold run adds a `foldN/` subdirectory for its CSV. The CSV includes test columns when the split has a test set. Full five-fold training reports validation mean and standard deviation for both checkpoint criteria, plus test results when available. `--eval-only` evaluates both saved checkpoints when present and uses the saved test IDs, or saved validation IDs for folds without a test set.
 
 
 

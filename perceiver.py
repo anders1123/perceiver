@@ -285,7 +285,7 @@ class Perceiver(nn.Module):
         self.mhsa_heads = mhsa_heads
 
         latent_weights = torch.randn(latent_seq, latent_dim)
-        self.latents = nn.Parameter(latent_weights, requires_grad=False)
+        self.latents = nn.Parameter(latent_weights)
 
         # inspired by lucidrains Perceiver repo
 

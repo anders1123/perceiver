@@ -7,8 +7,8 @@ import random
 import sys
 from collections import defaultdict
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
-from statistics import mean, pstdev
 
 import numpy as np
 import torch
@@ -20,30 +20,41 @@ from tqdm import tqdm
 if __package__:
     from .configuring_prism import PerceiverConfig
     from .perceiver import PerceiverResampler
+    from .training import add_stopping_arguments, run_experiment, train_epochs, validate_stopping_arguments
 else:
     from configuring_prism import PerceiverConfig
     from perceiver import PerceiverResampler
+    from training import add_stopping_arguments, run_experiment, train_epochs, validate_stopping_arguments
 
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_DATASET = 'TCGA-BLCA-20X'
+LOG_METRICS = {'acc': 'acc', 'auc': 'auc', 'weightedacc': 'weighted_acc', 'prauc': 'pr_auc'}
 
 
 def resolve_dataset_paths(parser, args, csv_name, checkpoint_name):
     if not args.dataset.strip() or args.dataset == '..' or Path(args.dataset).name != args.dataset:
         parser.error('--dataset must be a non-empty directory name')
-    output_dir = ROOT / 'TCGA' / args.dataset
     data_dir = ROOT / 'data' / args.dataset
     if not data_dir.is_dir():
-        data_dir = output_dir
+        data_dir = ROOT / 'TCGA' / args.dataset
     args.csv = args.csv or data_dir / csv_name
     args.features_root = args.features_root or data_dir
-    args.output = args.output or output_dir / checkpoint_name
-    if args.output.parent == Path('.'):
-        args.output = output_dir / args.output
-    prefix = checkpoint_name.split('_', 1)[0] + '_'
-    if not args.output.name.startswith(prefix):
-        args.output = args.output.with_name(prefix + args.output.name)
+    task, default_name = checkpoint_name.split('_', 1)
+    mode = '5fold' if args.split_mode == '5foldcv' else 'holdout'
+    prefix = f'{task}_{mode}_'
+    if args.output is None or args.output.parent == Path('.'):
+        name = (args.output.name if args.output is not None else default_name).removesuffix('.pt')
+        run_name = name if name.startswith(prefix) else f'{prefix}{name}'
+        filename = f'{run_name}_fold1.pt' if mode == 'holdout' else f'{run_name}.pt'
+        args.output = ROOT / 'checkpoints' / args.dataset / filename
+    else:
+        if not args.output.name.startswith(f'{task}_'):
+            args.output = args.output.with_name(f'{task}_{args.output.name}')
+        run_name = args.output.stem
+        if not run_name.startswith(prefix):
+            run_name = prefix + run_name.removeprefix(f'{task}_')
+    args.log_dir = ROOT / 'outputs' / args.dataset / run_name
     return data_dir
 
 
@@ -206,23 +217,28 @@ class SlideClassifier(nn.Module):
         return self.head(self.encoder(tiles, tile_mask=mask)['image_embedding'])
 
 
-def binary_pr_auc(scores, positives):
+def binary_aucs(scores, positives):
     scores, order = scores.sort(descending=True)
     true_positives = positives[order].cumsum(0)
     # Each group of tied scores contributes a single point on the curve.
     thresholds = torch.cat((torch.where(scores[:-1] != scores[1:])[0], order.new_tensor([len(order) - 1])))
     precision = true_positives[thresholds].double() / (thresholds + 1)
     recall = true_positives[thresholds].double() / true_positives[-1]
-    return torch.trapezoid(
+    pr_auc = torch.trapezoid(
         torch.cat((precision.new_ones(1), precision)), torch.cat((recall.new_zeros(1), recall))
     ).item()
+    false_positives = thresholds + 1 - true_positives[thresholds]
+    fpr = false_positives.double() / false_positives[-1]
+    zero = recall.new_zeros(1)
+    roc_auc = torch.trapezoid(torch.cat((zero, recall)), torch.cat((zero, fpr))).item()
+    return roc_auc, pr_auc
 
 
 def run_epoch(model, loader, device, description, optimizer=None, positive_index=None):
     training = optimizer is not None
     model.train(training)
     loss_sum = correct = count = 0
-    eval_logits, eval_labels = [], []
+    epoch_logits, epoch_labels = [], []
     with torch.set_grad_enabled(training), tqdm(loader, desc=description, dynamic_ncols=True) as bar:
         for tiles, mask, labels in bar:
             tiles, mask, labels = (
@@ -238,20 +254,17 @@ def run_epoch(model, loader, device, description, optimizer=None, positive_index
             if training:
                 loss.backward()
                 optimizer.step()
-            else:
-                eval_logits.append(logits.float().cpu())
-                eval_labels.append(labels.cpu())
+            epoch_logits.append(logits.detach().float().cpu())
+            epoch_labels.append(labels.cpu())
             count += len(labels)
             loss_sum += batch_loss * len(labels)
             correct += (logits.argmax(dim=1) == labels).sum().item()
             bar.set_postfix(loss=f'{loss_sum / count:.4f}', acc=f'{correct / count:.2%}', refresh=False)
     mean_loss = loss_sum / count
-    if training:
-        return mean_loss, None
-    logits, labels = torch.cat(eval_logits), torch.cat(eval_labels)
+    logits, labels = torch.cat(epoch_logits), torch.cat(epoch_labels)
     scores = logits.softmax(dim=1)
     indices = range(scores.shape[1]) if positive_index is None else (positive_index,)
-    pr_auc = sum(binary_pr_auc(scores[:, i], labels == i) for i in indices) / len(indices)
+    aucs, pr_aucs = zip(*(binary_aucs(scores[:, i], labels == i) for i in indices))
     predictions = logits.argmax(dim=1)
     support = labels.bincount(minlength=scores.shape[1])
     predicted = predictions.bincount(minlength=scores.shape[1])
@@ -262,7 +275,8 @@ def run_epoch(model, loader, device, description, optimizer=None, positive_index
     return mean_loss, {
         'acc': correct / count,
         'weighted_acc': recall.mean().item(),
-        'pr_auc': pr_auc,
+        'auc': sum(aucs) / len(aucs),
+        'pr_auc': sum(pr_aucs) / len(pr_aucs),
         'weighted_f1': (f1 * support).sum().item() / count,
     }
 
@@ -289,7 +303,8 @@ def print_evaluation(split, epoch, loss, metrics, checkpoint_path):
         f'Best epoch: {epoch} | {split} loss: {loss:.4f} | '
         f"Acc: {metrics['acc']:.2%} | "
         f"Weighted Acc (balanced): {metrics['weighted_acc']:.2%} | "
-        f"PR-AUC: {metrics['pr_auc']:.4f} | Weighted F1: {metrics['weighted_f1']:.4f} | "
+        f"ROC-AUC: {metrics['auc']:.4f} | PR-AUC: {metrics['pr_auc']:.4f} | "
+        f"Weighted F1: {metrics['weighted_f1']:.4f} | "
         f'checkpoint: {checkpoint_path}'
     )
 
@@ -317,21 +332,20 @@ def main():
     parser.add_argument('--mean-pool', action=argparse.BooleanOptionalAction,
                         help='Average all output latents. Defaults to off for training or the saved mode for evaluation.')
     parser.add_argument('--epochs', type=int, default=50)
-    parser.add_argument('--patience', type=int, default=30, help='Holdout epochs without lower validation loss.')
+    add_stopping_arguments(parser)
     parser.add_argument('--lr', type=float, default=1e-4)
     parser.add_argument('--weight-decay', type=float, default=1e-2)
     parser.add_argument('--num-workers', type=int, default=4)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
-    parser.add_argument('--output', type=Path, help='Override the checkpoint path under TCGA/<dataset>.')
+    parser.add_argument('--output', type=Path, help='Run name under checkpoints/<dataset>, or an explicit checkpoint path.')
     parser.add_argument('--eval-only', '--eval_only', action='store_true',
                         help='Evaluate saved test sets, or saved validation sets for folds without a test set.')
     parser.add_argument('--fold', type=int, choices=range(1, 6),
                         help='Train or evaluate only this fold with --split-mode 5foldcv.')
     args = parser.parse_args()
     data_dir = resolve_dataset_paths(parser, args, 'subtyping_labels.csv', 'subtyping_best_share.pt')
-    if min(args.epochs, args.batch_size, args.patience) < 1:
-        parser.error('--epochs, --batch-size and --patience must be positive')
+    validate_stopping_arguments(parser, args)
     five_fold = args.split_mode == '5foldcv'
     if args.fold is not None and not five_fold:
         parser.error('--fold requires --split-mode 5foldcv')
@@ -353,27 +367,18 @@ def main():
                 split_prefix = 'survival_splits'
             folds = [(fold, load_subtyping_fold(data_dir / f'{split_prefix}_{fold - 1}.csv', cases))
                      for fold in fold_numbers]
-            test_modes = {bool(split[2]) for _, split in folds}
-            if len(test_modes) > 1:
-                raise ValueError('All selected folds must use the same train/val or train/val/test format')
-            scores = []
-            for fold, split in folds:
-                output = args.output.with_name(f'{args.output.stem}_fold{fold}{args.output.suffix}')
-                print(f'Fold {fold}/5 | checkpoint: {output}', flush=True)
-                scores.append(run_split(args, cases, case_labels, classes, output, config_dict, split))
-            if args.fold is None:
-                stage = 'test' if True in test_modes else 'validation'
-                print(f'5-fold {stage} PR-AUC: mean {mean(scores):.4f} | std {pstdev(scores):.4f}')
         else:
             split = None if args.eval_only else split_cases(
                 cases, case_labels, classes, args.val_fraction, args.test_fraction, args.seed,
             )
-            run_split(args, cases, case_labels, classes, args.output, config_dict, split)
+            folds = [(None, split)]
+        run_experiment(args, folds, partial(run_split, args, cases, case_labels, classes, config_dict),
+                       LOG_METRICS, 'PR-AUC')
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
 
 
-def run_split(args, cases, case_labels, classes, output, config_dict, split):
+def run_split(args, cases, case_labels, classes, config_dict, output, split, log_path, fold):
     five_fold = args.split_mode == '5foldcv'
     has_test = not five_fold or bool(split[2])
     eval_stage, eval_key = ('Test', 'test_ids') if has_test else ('Val', 'val_ids')
@@ -435,7 +440,7 @@ def run_split(args, cases, case_labels, classes, output, config_dict, split):
         val_loader = make_loader(val_ids) if has_test else eval_loader
 
         output.parent.mkdir(parents=True, exist_ok=True)
-        # qsim_path = output.with_name(f'{output.stem}_qsim.csv')
+        # qsim_path = log_path.with_name(f'{output.stem}_qsim.csv')
         # qsim_path.write_text('')
         # print(f'Training query similarity: {qsim_path}')
         case_counts = f'{len(train_ids)} train / {len(val_ids)} val'
@@ -445,48 +450,23 @@ def run_split(args, cases, case_labels, classes, output, config_dict, split):
             slide_counts += f' / {len(eval_loader.dataset)} test'
         print(f'{case_counts} cases | {slide_counts} slides | classes: {classes} | {device}')
         print(f'PR-AUC: {positive_label or "macro one-vs-rest"}')
-        best_score, stale_epochs = -math.inf, 0
-        for epoch in range(1, args.epochs + 1):
-            prefix = f'{epoch:02d}/{args.epochs:02d}'
-            # with collect_query_similarity(perceiver, qsim_path):
-            run_epoch(model, train_loader, device, f'{prefix} Train', optimizer)
-            val_loss, val_metrics = run_epoch(
-                model, val_loader, device, f'{prefix} Val', positive_index=positive_index
-            )
-            print(f"{prefix} Val PR-AUC: {val_metrics['pr_auc']:.4f}")
-            score = val_metrics['pr_auc'] if five_fold else -val_loss
-            if five_fold and not math.isfinite(score):
-                raise ValueError(f'{output}: validation PR-AUC is undefined')
-            if score > best_score:
-                best_score, best_loss, stale_epochs = score, val_loss, 0
-                best_epoch, best_metrics = epoch, val_metrics
-                print(f'Best model saved at epoch {epoch}.')
-                torch.save(
-                    {
-                        'model': model.state_dict(), 'classes': classes, 'perceiver_config': config_dict,
-                        'epoch': epoch, 'val_loss': val_loss, 'positive_label': positive_label,
-                        'val_ids': val_ids, 'test_ids': test_ids, 'mean_pool': mean_pool,
-                        **{f'val_{metric}': value for metric, value in val_metrics.items()},
-                    },
-                    output,
-                )
-            elif not five_fold:
-                stale_epochs += 1
-                if stale_epochs >= args.patience:
-                    print(f'Early stopping at epoch {epoch}.')
-                    break
-        print_evaluation('Val', best_epoch, best_loss, best_metrics, output)
-        if not has_test:
-            return best_score
-        checkpoint = torch.load(output, map_location='cpu', weights_only=True)
+        loaders = {'Train': train_loader, 'Val': val_loader}
+        if has_test:
+            loaders['Test'] = eval_loader
+        return train_epochs(
+            args, model, optimizer, device, loaders, partial(run_epoch, positive_index=positive_index),
+            output=output, log_path=log_path, fold=fold, log_metrics=LOG_METRICS, primary_metric='pr_auc',
+            checkpoint_metadata={
+                'classes': classes, 'perceiver_config': config_dict, 'positive_label': positive_label,
+                'val_ids': val_ids, 'test_ids': test_ids, 'mean_pool': mean_pool,
+            },
+        )
 
     model.load_state_dict(checkpoint['model'])
     print_run_config(eval_stage, config, args, checkpoint=output, checkpoint_epoch=checkpoint['epoch'], **run_settings)
     eval_loss, eval_metrics = run_epoch(model, eval_loader, device, eval_stage, positive_index=positive_index)
-    if five_fold and not math.isfinite(eval_metrics['pr_auc']):
-        raise ValueError(f'{output}: {eval_stage.lower()} PR-AUC is undefined')
     print_evaluation(eval_stage, checkpoint['epoch'], eval_loss, eval_metrics, output)
-    return eval_metrics['pr_auc']
+    return eval_loss, eval_metrics['pr_auc']
 
 
 if __name__ == '__main__':

@@ -5,6 +5,7 @@ import math
 import random
 import sys
 from collections import defaultdict
+from functools import partial
 from pathlib import Path
 from tempfile import mkdtemp
 
@@ -22,6 +23,7 @@ if __package__:
     )
     from .survival_yjx.loss import discrete_time_survival_loss
     from .survival_yjx.metric import risk_from_logits
+    from .training import add_stopping_arguments, run_experiment, train_epochs, validate_stopping_arguments
 else:
     from configuring_prism import PerceiverConfig
     from run_subtyping import (
@@ -30,9 +32,11 @@ else:
     )
     from survival_yjx.loss import discrete_time_survival_loss
     from survival_yjx.metric import risk_from_logits
+    from training import add_stopping_arguments, run_experiment, train_epochs, validate_stopping_arguments
 
 
 ROOT = Path(__file__).resolve().parent
+LOG_METRICS = {'cindex': 'c_index'}
 
 
 class PatientDataset(Dataset):
@@ -138,14 +142,18 @@ def split_patients(patients, val_fraction, test_fraction, seed):
 
 
 def load_fold(path, patients):
-    train_ids, val_ids = read_fold(path)
-    if missing := set(train_ids + val_ids) - patients.keys():
+    train_ids, val_ids, test_ids = read_fold(path, include_test=True)
+    has_test = bool(test_ids)
+    if missing := set(train_ids + val_ids + test_ids) - patients.keys():
         print(f'{path}: skipped {len(missing)} patients without survival labels or features', file=sys.stderr)
         train_ids = [case for case in train_ids if case in patients]
         val_ids = [case for case in val_ids if case in patients]
+        test_ids = [case for case in test_ids if case in patients]
     if not train_ids or not val_ids:
         raise ValueError(f'{path}: train and val must both contain patients with survival labels and features')
-    return train_ids, val_ids, []
+    if has_test and not test_ids:
+        raise ValueError(f'{path}: test must contain patients with survival labels and features')
+    return train_ids, val_ids, test_ids
 
 
 def fit_time_bins(patients, train_ids, num_bins):
@@ -191,15 +199,14 @@ def run_epoch(model, loader, device, description, optimizer=None):
             if training:
                 loss.backward()
                 optimizer.step()
-            else:
-                risks.append(risk_from_logits(logits).cpu())
-                times.append(time)
-                events.append(event.cpu())
+            risks.append(risk_from_logits(logits.detach()).cpu())
+            times.append(time)
+            events.append(event.cpu())
             count += len(event)
             loss_sum += batch_loss * len(event)
             bar.set_postfix(loss=f'{loss_sum / count:.4f}', refresh=False)
-    c_index = None if training else concordance_index(torch.cat(times), torch.cat(events), torch.cat(risks))
-    return loss_sum / count, c_index
+    c_index = concordance_index(torch.cat(times), torch.cat(events), torch.cat(risks))
+    return loss_sum / count, {'c_index': c_index}
 
 
 def main():
@@ -225,22 +232,22 @@ def main():
     parser.add_argument('--mean-pool', action=argparse.BooleanOptionalAction,
                         help='Average all output latents. Defaults to off for training or the saved mode for evaluation.')
     parser.add_argument('--epochs', type=int, default=50)
-    parser.add_argument('--patience', type=int, default=30,
-                        help='Holdout epochs without lower validation loss.')
+    add_stopping_arguments(parser)
     parser.add_argument('--lr', type=float, default=1e-4)
     parser.add_argument('--weight-decay', type=float, default=1e-2)
     parser.add_argument('--num-workers', type=int, default=4)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
-    parser.add_argument('--output', type=Path, help='Override the checkpoint path under TCGA/<dataset>.')
+    parser.add_argument('--output', type=Path, help='Run name under checkpoints/<dataset>, or an explicit checkpoint path.')
     parser.add_argument('--eval-only', '--eval_only', action='store_true',
-                        help='Evaluate the saved holdout test set or the five saved validation folds.')
+                        help='Evaluate the saved test sets, or validation sets for folds without a test set.')
     parser.add_argument('--fold', type=int, choices=range(1, 6),
                         help='Train or evaluate only this fold with --split-mode 5foldcv.')
     args = parser.parse_args()
     data_dir = resolve_dataset_paths(parser, args, 'survival_labels.csv', 'survival_best_share_noresi.pt')
-    if min(args.epochs, args.batch_size, args.patience) < 1 or args.num_bins < 2:
-        parser.error('Use positive --epochs, --batch-size and --patience, and --num-bins >= 2')
+    validate_stopping_arguments(parser, args)
+    if args.num_bins < 2:
+        parser.error('--num-bins must be at least 2')
     five_fold = args.split_mode == '5foldcv'
     if args.fold is not None and not five_fold:
         parser.error('--fold requires --split-mode 5foldcv')
@@ -258,26 +265,20 @@ def main():
             fold_numbers = [args.fold] if args.fold is not None else range(1, 6)
             folds = [(fold, load_fold(data_dir / f'survival_splits_{fold - 1}.csv', patients))
                      for fold in fold_numbers]
-            scores = []
-            for fold, split in folds:
-                output = args.output.with_name(f'{args.output.stem}_fold{fold}{args.output.suffix}')
-                print(f'Fold {fold}/5 | checkpoint: {output}', flush=True)
-                scores.append(run_split(args, patients, output, config_dict, split))
-            if args.fold is None:
-                print(f'5-fold validation C-index: mean {np.mean(scores):.4f} | std {np.std(scores):.4f}')
         else:
             split = None if args.eval_only else split_patients(
                 patients, args.val_fraction, args.test_fraction, args.seed,
             )
-            run_split(args, patients, args.output, config_dict, split)
+            folds = [(None, split)]
+        run_experiment(args, folds, partial(run_split, args, patients, config_dict), LOG_METRICS, 'C-index')
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
 
 
-def run_split(args, patients, output, config_dict, split):
+def run_split(args, patients, config_dict, output, split, log_path, fold):
     five_fold = args.split_mode == '5foldcv'
-    eval_stage = 'Val' if five_fold else 'Test'
-    eval_key = 'val_ids' if five_fold else 'test_ids'
+    has_test = not five_fold or bool(split[2])
+    eval_stage, eval_key = ('Test', 'test_ids') if has_test else ('Val', 'val_ids')
     if args.eval_only:
         checkpoint = torch.load(output, map_location='cpu', weights_only=True)
         config_dict = checkpoint['perceiver_config']
@@ -285,11 +286,11 @@ def run_split(args, patients, output, config_dict, split):
         default_mean_pool = checkpoint.get('mean_pool', False)
         if missing := set(eval_ids) - patients.keys():
             raise ValueError(f'{output}: missing {len(missing)} {eval_stage.lower()} patients, e.g. {min(missing)}')
-        if five_fold and set(eval_ids) != set(split[1]):
-            raise ValueError(f'{output}: saved validation IDs do not match the fold CSV')
+        if five_fold and set(eval_ids) != set(split[2] if has_test else split[1]):
+            raise ValueError(f'{output}: saved {eval_stage.lower()} IDs do not match the fold CSV')
     else:
         train_ids, val_ids, test_ids = split
-        eval_ids = val_ids if five_fold else test_ids
+        eval_ids = test_ids if has_test else val_ids
         cut_points = fit_time_bins(patients, train_ids, args.num_bins)
         default_mean_pool = False
 
@@ -320,11 +321,11 @@ def run_split(args, patients, output, config_dict, split):
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
         print_run_config('Train', config, args, optimizer=type(optimizer).__name__, **run_settings)
         train_loader = make_loader(train_ids, training=True)
-        val_loader = eval_loader if five_fold else make_loader(val_ids)
+        val_loader = make_loader(val_ids) if has_test else eval_loader
 
         output.parent.mkdir(parents=True, exist_ok=True)
         # collect similarity between latent queries and input tokens
-        # qsim_path = output.with_name(f'{output.stem}_qsim.csv')
+        # qsim_path = log_path.with_name(f'{output.stem}_qsim.csv')
         # qsim_path.write_text('')
         # print(f'Training query similarity: {qsim_path}')
         # latent_dir = Path(mkdtemp(prefix=f'{output.stem}_latents_', dir=output.parent))
@@ -332,56 +333,30 @@ def run_split(args, patients, output, config_dict, split):
         # torch.save(latents.detach().cpu(), latent_dir / 'epoch_000.pt')
         # print(f'Latent query snapshots: {latent_dir}')
         counts = f'{len(train_ids)} train / {len(val_ids)} val'
-        if not five_fold:
+        if has_test:
             counts += f' / {len(test_ids)} test'
         print(f'{counts} patients | {device}')
-        best_score, stale_epochs = -math.inf, 0
-        for epoch in range(1, args.epochs + 1):
-            prefix = f'{epoch:02d}/{args.epochs:02d}'
-            # with collect_query_similarity(perceiver, qsim_path):
-            run_epoch(model, train_loader, device, f'{prefix} Train', optimizer)
-            # torch.save(latents.detach().cpu(), latent_dir / f'epoch_{epoch:03d}.pt')
-            val_loss, val_c_index = run_epoch(model, val_loader, device, f'{prefix} Val')
-            metrics = f'{prefix} Val loss: {val_loss:.4f} | Val C-index: {val_c_index:.4f}'
-            if not five_fold:
-                test_loss, test_c_index = run_epoch(model, eval_loader, device, f'{prefix} Test')
-                metrics += f' | Test loss: {test_loss:.4f} | Test C-index: {test_c_index:.4f}'
-            print(metrics)
-            score = val_c_index if five_fold else -val_loss
-            if five_fold and not math.isfinite(score):
-                raise ValueError(f'{output}: validation C-index is undefined')
-            if score > best_score:
-                best_score, stale_epochs = score, 0
-                best_epoch = epoch
-                print(f'Best model saved at epoch {epoch}.')
-                torch.save(
-                    {
-                        'model': model.state_dict(), 'perceiver_config': config_dict,
-                        'epoch': epoch, 'val_loss': val_loss, 'val_c_index': val_c_index,
-                        'cut_points': cut_points, eval_key: eval_ids, 'mean_pool': mean_pool,
-                    },
-                    output,
-                )
-            elif not five_fold:
-                stale_epochs += 1
-                if stale_epochs >= args.patience:
-                    print(f'Early stopping at epoch {epoch}.')
-                    break
-        if five_fold:
-            print(f'Best epoch: {best_epoch} | Val C-index: {best_score:.4f} | checkpoint: {output}')
-            return best_score
-        checkpoint = torch.load(output, map_location='cpu', weights_only=True)
+        loaders = {'Train': train_loader, 'Val': val_loader}
+        if has_test:
+            loaders['Test'] = eval_loader
+        return train_epochs(
+            args, model, optimizer, device, loaders, run_epoch,
+            output=output, log_path=log_path, fold=fold, log_metrics=LOG_METRICS, primary_metric='c_index',
+            checkpoint_metadata={
+                'perceiver_config': config_dict, 'cut_points': cut_points, 'val_ids': val_ids,
+                'test_ids': test_ids, 'mean_pool': mean_pool,
+            },
+        )
 
     model.load_state_dict(checkpoint['model'])
     print_run_config(eval_stage, config, args, checkpoint=output, checkpoint_epoch=checkpoint['epoch'], **run_settings)
-    eval_loss, c_index = run_epoch(model, eval_loader, device, eval_stage)
-    if five_fold and not math.isfinite(c_index):
-        raise ValueError(f'{output}: validation C-index is undefined')
+    eval_loss, metrics = run_epoch(model, eval_loader, device, eval_stage)
+    c_index = metrics['c_index']
     print(
         f"Best epoch: {checkpoint['epoch']} | {eval_stage} loss: {eval_loss:.4f} | "
         f'{eval_stage} C-index: {c_index:.4f} | checkpoint: {output}'
     )
-    return c_index
+    return eval_loss, c_index
 
 
 if __name__ == '__main__':

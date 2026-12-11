@@ -15,4 +15,5 @@ model.safetensors
 # 忽略 tcga 文件夹及其所有内容
 /biogpt_tokenizer/
 /checkpoints/
+/outputs/
 /TCGA/
