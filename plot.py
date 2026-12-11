@@ -1,44 +1,154 @@
 ######################## plot TSNE #######################
+# 断点打在 o = self.to_out(c)
 
 import torch
 import numpy as np
 import matplotlib.pyplot as plt
+from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 
-# 提取特征
-q0 = x[0].detach().float().cpu()
-q1 = (q[0][0].detach().float() / self.scale).cpu()
-k1 = k[0][0].detach().float().cpu()
+# ============================================================
+# 1. 提取特征
+# ============================================================
 
-# 为每个 Key 分配最大注意力权重对应的 Query
-labels = attn[0][0].detach().float().argmax(dim=0).cpu().numpy()
+q_feat = (q[0, 0].detach().float() / self.scale).cpu()
+v_feat = v[0, 0].detach().float().cpu()
+c_feat = c[0].detach().float().cpu()
 
-# 联合 t-SNE 降维
-z = TSNE(
+# q_feat: [17, 1280]
+# v_feat: [21682, 1280]
+# c_feat: [17, 1280]
+
+n_q = q_feat.shape[0]
+n_v = v_feat.shape[0]
+n_c = c_feat.shape[0]
+
+assert n_q == n_c
+
+# ============================================================
+# 2. 为每个 Value 分配对应的 Query 标签
+# ============================================================
+
+# attn: [1, 1, 17, 21682]
+# labels: [21682]
+
+labels = attn[0, 0].detach().float().argmax(dim=0).cpu().numpy()
+
+assert len(labels) == n_v
+
+# ============================================================
+# 3. 联合 PCA 降维
+# ============================================================
+
+features = torch.cat(
+    [q_feat, v_feat, c_feat], dim=0
+).numpy()
+
+# features: [21716, 1280]
+
+# pca = PCA(
+#     n_components=50,
+#     random_state=42
+# )
+
+# features_pca = pca.fit_transform(features)
+
+pca = PCA(n_components=50, random_state=42)
+
+v_pca = pca.fit_transform(v_feat.numpy())
+q_pca = pca.transform(q_feat.numpy())
+c_pca = pca.transform(c_feat.numpy())
+
+features_pca = np.concatenate(
+    [q_pca, v_pca, c_pca], axis=0
+)
+
+# features_pca: [21716, 50]
+
+print(
+    f"PCA explained variance ratio: "
+    f"{pca.explained_variance_ratio_.sum():.4f}"
+)
+
+# ============================================================
+# 4. 联合 t-SNE 降维
+# ============================================================
+
+embedding = TSNE(
     n_components=2,
     perplexity=30,
     metric="cosine",
+    init="pca",
+    learning_rate="auto",
     random_state=42,
     verbose=1
-).fit_transform(torch.cat([q0, q1, k1], dim=0).numpy())
+).fit_transform(features_pca)
 
-# 为每个 Query 分配不同颜色
-n = len(q1)
-colors = np.random.default_rng(42).uniform(0, 1, (n, 3))
+# embedding: [21716, 2]
 
-# 绘图
+q_2d = embedding[:n_q]
+v_2d = embedding[n_q:n_q + n_v]
+c_2d = embedding[n_q + n_v:]
+
+# q_2d: [17, 2]
+# v_2d: [21682, 2]
+# c_2d: [17, 2]
+
+# ============================================================
+# 5. 为每个 Query 分配高区分度颜色
+# ============================================================
+
+palette = np.array(plt.get_cmap("tab20").colors)
+
+# 优先使用不同色系，再使用相同色系的浅色
+color_order = [
+    0, 2, 4, 6, 8,
+    10, 12, 14, 16, 18,
+    1, 3, 5, 7, 9,
+    11, 13, 15, 17, 19
+]
+
+colors = palette[color_order[:n_q]]
+
+# ============================================================
+# 6. 绘制散点图
+# ============================================================
+
 plt.figure(figsize=(12, 12))
 
-plt.scatter(*z[2*n:].T, c=colors[labels], s=5, alpha=0.35,
-            label='Keys')
+# Values V：小散点，颜色由最大注意力对应的 Query 决定
+plt.scatter(
+    *v_2d.T,
+    c=colors[labels],
+    s=5,
+    alpha=0.35,
+    label="Values V",
+    zorder=1
+)
 
-plt.scatter(*z[:n].T, c=colors, s=80, marker='^',
-            edgecolors='black', linewidths=0.5,
-            label='Original Queries')
+# Queries Q：三角形
+plt.scatter(
+    *q_2d.T,
+    c=colors,
+    s=100,
+    marker="^",
+    edgecolors="black",
+    linewidths=0.8,
+    label="Queries Q",
+    zorder=3
+)
 
-plt.scatter(*z[n:2*n].T, c=colors, s=80, marker='o',
-            edgecolors='black', linewidths=0.5,
-            label='Projected Queries')
+# Outputs C：星形
+plt.scatter(
+    *c_2d.T,
+    c=colors,
+    s=200,
+    marker="*",
+    edgecolors="black",
+    linewidths=0.8,
+    label="Outputs C",
+    zorder=4
+)
 
 plt.xlim(-100, 100)
 plt.ylim(-100, 100)
@@ -46,11 +156,11 @@ plt.ylim(-100, 100)
 plt.xticks(np.arange(-100, 101, 20))
 plt.yticks(np.arange(-100, 101, 20))
 
-plt.gca().set_aspect('equal', adjustable='box')
+plt.gca().set_aspect("equal", adjustable="box")
 
 plt.legend()
 plt.tight_layout()
-plt.savefig('layer8_qk_tsne.png', dpi=300)
+plt.savefig("layer0_tsne.png", dpi=300)
 plt.close()
 
 ######################## plot TSNE with fixed K #######################

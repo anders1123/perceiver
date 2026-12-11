@@ -30,6 +30,12 @@ else:
 ROOT = Path(__file__).resolve().parent
 DEFAULT_DATASET = 'TCGA-BLCA-20X'
 LOG_METRICS = {'acc': 'acc', 'auc': 'auc', 'weightedacc': 'weighted_acc', 'prauc': 'pr_auc'}
+SUMMARY_METRICS = {
+    'pr_auc': 'PR-AUC',
+    'acc': 'Acc',
+    'weighted_acc': 'Weighted Acc (balanced)',
+    'auc': 'ROC-AUC',
+}
 
 
 def resolve_dataset_paths(parser, args, csv_name, checkpoint_name):
@@ -373,7 +379,7 @@ def main():
             )
             folds = [(None, split)]
         run_experiment(args, folds, partial(run_split, args, cases, case_labels, classes, config_dict),
-                       LOG_METRICS, 'PR-AUC')
+                       LOG_METRICS, SUMMARY_METRICS)
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
 
@@ -456,6 +462,7 @@ def run_split(args, cases, case_labels, classes, config_dict, output, split, log
         return train_epochs(
             args, model, optimizer, device, loaders, partial(run_epoch, positive_index=positive_index),
             output=output, log_path=log_path, fold=fold, log_metrics=LOG_METRICS, primary_metric='pr_auc',
+            metric_names=SUMMARY_METRICS,
             checkpoint_metadata={
                 'classes': classes, 'perceiver_config': config_dict, 'positive_label': positive_label,
                 'val_ids': val_ids, 'test_ids': test_ids, 'mean_pool': mean_pool,
@@ -466,7 +473,7 @@ def run_split(args, cases, case_labels, classes, config_dict, output, split, log
     print_run_config(eval_stage, config, args, checkpoint=output, checkpoint_epoch=checkpoint['epoch'], **run_settings)
     eval_loss, eval_metrics = run_epoch(model, eval_loader, device, eval_stage, positive_index=positive_index)
     print_evaluation(eval_stage, checkpoint['epoch'], eval_loss, eval_metrics, output)
-    return eval_loss, eval_metrics['pr_auc']
+    return eval_loss, eval_metrics
 
 
 if __name__ == '__main__':

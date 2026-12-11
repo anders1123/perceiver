@@ -18,7 +18,7 @@
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/run_survival.py",
-            "args": ["--split-mode","5foldcv","--eval-only","--fold","1","--output", "${workspaceFolder}/checkpoints/survival_5fold_block8.pt"],
+            "args": ["--dataset", "TCGA-CRC-20X", "--split-mode", "5foldcv", "--eval-only", "--fold", "1", "--output", "block8"],
             "console": "integratedTerminal",
             "justMyCode": false,
             // "env": {

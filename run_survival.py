@@ -37,6 +37,7 @@ else:
 
 ROOT = Path(__file__).resolve().parent
 LOG_METRICS = {'cindex': 'c_index'}
+SUMMARY_METRICS = {'c_index': 'C-index'}
 
 
 class PatientDataset(Dataset):
@@ -270,7 +271,8 @@ def main():
                 patients, args.val_fraction, args.test_fraction, args.seed,
             )
             folds = [(None, split)]
-        run_experiment(args, folds, partial(run_split, args, patients, config_dict), LOG_METRICS, 'C-index')
+        run_experiment(args, folds, partial(run_split, args, patients, config_dict),
+                       LOG_METRICS, SUMMARY_METRICS)
     except (OSError, ValueError, KeyError) as error:
         parser.error(str(error))
 
@@ -342,6 +344,7 @@ def run_split(args, patients, config_dict, output, split, log_path, fold):
         return train_epochs(
             args, model, optimizer, device, loaders, run_epoch,
             output=output, log_path=log_path, fold=fold, log_metrics=LOG_METRICS, primary_metric='c_index',
+            metric_names={'c_index': 'Metric'},
             checkpoint_metadata={
                 'perceiver_config': config_dict, 'cut_points': cut_points, 'val_ids': val_ids,
                 'test_ids': test_ids, 'mean_pool': mean_pool,
@@ -356,7 +359,7 @@ def run_split(args, patients, config_dict, output, split, log_path, fold):
         f"Best epoch: {checkpoint['epoch']} | {eval_stage} loss: {eval_loss:.4f} | "
         f'{eval_stage} C-index: {c_index:.4f} | checkpoint: {output}'
     )
-    return eval_loss, c_index
+    return eval_loss, metrics
 
 
 if __name__ == '__main__':

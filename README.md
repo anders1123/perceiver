@@ -14,12 +14,12 @@ python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv
 
 # to do list 
 
-nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > outputs/survival_crc_block1.txt 2>&1 < /dev/null &
-nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > outputs/subtyping_crc_block1.txt 2>&1 < /dev/null &
-nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > outputs/survival_crc_block8.txt 2>&1 < /dev/null &
-nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > outputs/subtyping_crc_block8.txt 2>&1 < /dev/null &
-nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block1 > outputs/survival_blca_block1.txt 2>&1 < /dev/null &
-nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block8 > outputs/survival_blca_block8.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > survival_crc_block1.txt 2>&1 < /dev/null &
+nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > subtyping_crc_block1.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > survival_crc_block8.txt 2>&1 < /dev/null &
+nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > subtyping_crc_block8.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block1 > survival_blca_block1.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block8 > survival_blca_block8.txt 2>&1 < /dev/null &
 
 ```
 

@@ -45,34 +45,41 @@ def best_loss_path(output):
     return output.with_name(f'{output.stem}_best_loss{output.suffix}')
 
 
-def summarize_fold(best, fold):
-    metric_epoch, metric_loss, metric, _ = best['Metric']
-    loss_epoch, loss, loss_metric, _ = best['Loss']
+def format_metrics(metrics, metric_names):
+    return ' | '.join(f'{label}: {metrics[name]:.4f}' for name, label in metric_names.items())
+
+
+def summarize_fold(best, fold, metric_names):
+    metric_epoch, (metric_loss, metric_scores), _ = best['Metric']
+    loss_epoch, (loss, loss_scores), _ = best['Loss']
     label = 'Holdout' if fold is None else f'Fold {fold}'
     print(
         f'\n========== {label} Summary ==========\n\n'
         f'Best Metric Epoch: {metric_epoch}\n'
-        f'Best Val Metric:   {metric:.4f}\n'
+        f'Best Val {format_metrics(metric_scores, metric_names)}\n'
         f'Corresponding Val Loss: {metric_loss:.4f}\n\n'
         f'Best Loss Epoch:   {loss_epoch}\n'
         f'Best Val Loss:     {loss:.4f}\n'
-        f'Corresponding Val Metric: {loss_metric:.4f}\n',
+        f'Corresponding Val {format_metrics(loss_scores, metric_names)}\n',
         flush=True,
     )
 
 
-def print_cv_summary(scores, metric_name):
+def print_cv_summary(scores, metric_names):
     for stage, criterion in scores[0]:
         losses, metrics = zip(*(fold[stage, criterion] for fold in scores))
-        metric_std = pstdev(metrics) if all(map(math.isfinite, metrics)) else math.nan
+        summaries = []
+        for name, label in metric_names.items():
+            values = [fold_metrics[name] for fold_metrics in metrics]
+            metric_std = pstdev(values) if all(map(math.isfinite, values)) else math.nan
+            summaries.append(f'{label}: mean {mean(values):.4f} | std {metric_std:.4f}')
+        summaries.append(f'Loss: mean {mean(losses):.4f} | std {pstdev(losses):.4f}')
         print(
-            f'5-fold {stage} | Best {criterion} | '
-            f'{metric_name}: mean {mean(metrics):.4f} | std {metric_std:.4f} | '
-            f'Loss: mean {mean(losses):.4f} | std {pstdev(losses):.4f}'
+            f'5-fold {stage} | Best {criterion} | ' + ' | '.join(summaries)
         )
 
 
-def run_experiment(args, folds, run_split, log_metrics, metric_name):
+def run_experiment(args, folds, run_split, log_metrics, metric_names):
     five_fold = args.split_mode == '5foldcv'
     test_modes = {bool(split[2]) for _, split in folds} if five_fold else {True}
     if len(test_modes) > 1:
@@ -99,11 +106,11 @@ def run_experiment(args, folds, run_split, log_metrics, metric_name):
             print('Five-fold Best Loss summary is unavailable because some folds have no Best Loss checkpoint.')
             for fold_scores in scores:
                 fold_scores.pop(('test' if has_test else 'validation', 'Loss'), None)
-        print_cv_summary(scores, metric_name)
+        print_cv_summary(scores, metric_names)
 
 
 def train_epochs(args, model, optimizer, device, loaders, run_epoch, *, output, log_path, fold,
-                 log_metrics, primary_metric, checkpoint_metadata):
+                 log_metrics, primary_metric, metric_names, checkpoint_metadata):
     best = {}
     best_metric, best_loss = -math.inf, math.inf
     stale_epochs = 0
@@ -130,7 +137,7 @@ def train_epochs(args, model, optimizer, device, loaders, run_epoch, *, output, 
             if 'Test' in results:
                 test_loss, test_metrics = results['Test']
                 row.extend((test_loss, *(test_metrics[name] for name in log_metrics.values())))
-                test_score = (test_loss, test_metrics[primary_metric])
+                test_score = (test_loss, test_metrics)
             writer.writerow(row)
             file.flush()
 
@@ -143,7 +150,7 @@ def train_epochs(args, model, optimizer, device, loaders, run_epoch, *, output, 
                     checkpoint_metadata, model=model.state_dict(), epoch=epoch, val_loss=val_loss,
                     **{f'val_{name}': value for name, value in val_metrics.items()},
                 )
-                record = (epoch, val_loss, val_metric, test_score)
+                record = (epoch, (val_loss, val_metrics), test_score)
                 if metric_improved:
                     torch.save(checkpoint, output)
                     best['Metric'] = record
@@ -159,15 +166,16 @@ def train_epochs(args, model, optimizer, device, loaders, run_epoch, *, output, 
                     break
     if 'Metric' not in best:
         raise ValueError(f'{output}: no eligible epoch has a defined validation {primary_metric}')
-    summarize_fold(best, fold)
+    summarize_fold(best, fold, metric_names)
     scores = {}
     for criterion in ('Metric', 'Loss'):
-        epoch, val_loss, val_metric, test_score = best[criterion]
-        scores['validation', criterion] = (val_loss, val_metric)
+        epoch, val_score, test_score = best[criterion]
+        scores['validation', criterion] = val_score
         if test_score is not None:
-            test_loss, test_metric = test_score
+            test_loss, test_metrics = test_score
             print(
-                f'Best {criterion} Epoch {epoch} | Test Loss: {test_loss:.4f} | Test Metric: {test_metric:.4f}',
+                f'Best {criterion} Epoch {epoch} | Test Loss: {test_loss:.4f} | '
+                f'Test {format_metrics(test_metrics, metric_names)}',
                 flush=True,
             )
             scores['test', criterion] = test_score
