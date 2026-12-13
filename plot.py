@@ -1,219 +1,149 @@
 ######################## plot TSNE #######################
 # 断点打在 o = self.to_out(c)
 
-import torch
 import numpy as np
 import matplotlib.pyplot as plt
 from sklearn.decomposition import PCA
-from sklearn.manifold import TSNE
+from openTSNE import TSNE
 
-# ============================================================
-# 1. 提取特征
-# ============================================================
+batch, head = 0, 0
 
-q_feat = (q[0, 0].detach().float() / self.scale).cpu()
-v_feat = v[0, 0].detach().float().cpu()
-c_feat = c[0].detach().float().cpu()
+# q、v 的形状为 [B, H, N, D]，a 的形状为 [B, Nq, H, D]
+Q = (q[batch, head].detach().float() / self.scale).cpu().numpy()
+V = v[batch, head].detach().float().cpu().numpy()
+Z = a[batch, :, head, :].detach().float().cpu().numpy()
 
-# q_feat: [17, 1280]
-# v_feat: [21682, 1280]
-# c_feat: [17, 1280]
+assert Q.shape == Z.shape
+assert Q.shape[1] == V.shape[1]
+assert attn[batch, head].shape == (len(Q), len(V))
 
-n_q = q_feat.shape[0]
-n_v = v_feat.shape[0]
-n_c = c_feat.shape[0]
+# 每个 Value token 用注意力权重最大的 Query 的颜色
+labels = attn[batch, head].detach().float().argmax(dim=0).cpu().numpy()
 
-assert n_q == n_c
+# 只用 V 拟合 PCA，再用同一套投影处理三组特征
+pca = PCA(n_components=50, random_state=42).fit(V)
+V_pca = pca.transform(V)
+Q_pca = pca.transform(Q)
+Z_pca = pca.transform(Z)
 
-# ============================================================
-# 2. 为每个 Value 分配对应的 Query 标签
-# ============================================================
-
-# attn: [1, 1, 17, 21682]
-# labels: [21682]
-
-labels = attn[0, 0].detach().float().argmax(dim=0).cpu().numpy()
-
-assert len(labels) == n_v
-
-# ============================================================
-# 3. 联合 PCA 降维
-# ============================================================
-
-features = torch.cat(
-    [q_feat, v_feat, c_feat], dim=0
-).numpy()
-
-# features: [21716, 1280]
-
-# pca = PCA(
-#     n_components=50,
-#     random_state=42
-# )
-
-# features_pca = pca.fit_transform(features)
-
-pca = PCA(n_components=50, random_state=42)
-
-v_pca = pca.fit_transform(v_feat.numpy())
-q_pca = pca.transform(q_feat.numpy())
-c_pca = pca.transform(c_feat.numpy())
-
-features_pca = np.concatenate(
-    [q_pca, v_pca, c_pca], axis=0
-)
-
-# features_pca: [21716, 50]
-
-print(
-    f"PCA explained variance ratio: "
-    f"{pca.explained_variance_ratio_.sum():.4f}"
-)
-
-# ============================================================
-# 4. 联合 t-SNE 降维
-# ============================================================
-
-embedding = TSNE(
+# 只用 V 建立二维嵌入
+v_embedding = TSNE(
     n_components=2,
     perplexity=30,
     metric="cosine",
-    init="pca",
-    learning_rate="auto",
+    initialization="pca",
     random_state=42,
-    verbose=1
-).fit_transform(features_pca)
+    n_jobs=4,
+    verbose=True,
+).fit(V_pca)
 
-# embedding: [21716, 2]
-
-q_2d = embedding[:n_q]
-v_2d = embedding[n_q:n_q + n_v]
-c_2d = embedding[n_q + n_v:]
-
-# q_2d: [17, 2]
-# v_2d: [21682, 2]
-# c_2d: [17, 2]
-
-# ============================================================
-# 5. 为每个 Query 分配高区分度颜色
-# ============================================================
-
-palette = np.array(plt.get_cmap("tab20").colors)
-
-# 优先使用不同色系，再使用相同色系的浅色
-color_order = [
-    0, 2, 4, 6, 8,
-    10, 12, 14, 16, 18,
-    1, 3, 5, 7, 9,
-    11, 13, 15, 17, 19
-]
-
-colors = palette[color_order[:n_q]]
-
-# ============================================================
-# 6. 绘制散点图
-# ============================================================
-
-plt.figure(figsize=(12, 12))
-
-# Values V：小散点，颜色由最大注意力对应的 Query 决定
-plt.scatter(
-    *v_2d.T,
-    c=colors[labels],
-    s=5,
-    alpha=0.35,
-    label="Values V",
-    zorder=1
-)
-
-# Queries Q：三角形
-plt.scatter(
-    *q_2d.T,
-    c=colors,
-    s=100,
-    marker="^",
-    edgecolors="black",
-    linewidths=0.8,
-    label="Queries Q",
-    zorder=3
-)
-
-# Outputs C：星形
-plt.scatter(
-    *c_2d.T,
-    c=colors,
-    s=200,
-    marker="*",
-    edgecolors="black",
-    linewidths=0.8,
-    label="Outputs C",
-    zorder=4
-)
-
-plt.xlim(-100, 100)
-plt.ylim(-100, 100)
-
-plt.xticks(np.arange(-100, 101, 20))
-plt.yticks(np.arange(-100, 101, 20))
-
-plt.gca().set_aspect("equal", adjustable="box")
-
-plt.legend()
-plt.tight_layout()
-plt.savefig("layer0_tsne.png", dpi=300)
-plt.close()
-
-######################## plot TSNE with fixed K #######################
-
-import torch
-import numpy as np
-import matplotlib.pyplot as plt
-import os
-import pickle
-from openTSNE import TSNE
-
-# 提取特征
-q0 = x[0].detach().float().cpu()
-q1 = (q[0][0].detach().float() / self.scale).cpu()
-k1 = k[0][0].detach().float().cpu()
-# 为每个 Key 分配最大注意力权重对应的 Query
-labels = attn[0][0].detach().float().argmax(dim=0).cpu().numpy()
-# # 仅对 k1 进行 t-SNE，建立固定参考空间
-cache_path = "k1_tsne.pkl"
-if os.path.exists(cache_path):
-    with open(cache_path, "rb") as f:
-        embedding = pickle.load(f)
-else:
-    embedding = TSNE(
-        n_components=2,
+# 把 Q 和 Z 映射到 V 的二维嵌入中
+projected = np.asarray(
+    v_embedding.transform(
+        np.concatenate([Q_pca, Z_pca], axis=0),
         perplexity=30,
-        metric="cosine",
-        random_state=42,
-        verbose=True
-    ).fit(k1.numpy())
-    with open(cache_path, "wb") as f:
-        pickle.dump(embedding, f)
-# 将 q0 和 q1 映射到固定的参考空间
-z_q = embedding.transform(torch.cat([q0, q1], dim=0).numpy())
-# 保持原来的数据排列顺序
-z = np.concatenate([z_q, np.asarray(embedding)], axis=0)
-# 为每个 Query 分配不同颜色
-n = len(q1)
-colors = np.random.default_rng(42).uniform(0, 1, (n, 3))
-# 绘图
-plt.figure(figsize=(12, 12))
-plt.scatter(*z[2*n:].T, c=colors[labels], s=5, alpha=0.35,label='Keys')
-plt.scatter(*z[:n].T, c=colors, s=80, marker='^',edgecolors='black', linewidths=0.5,label='Original Queries')
-plt.scatter(*z[n:2*n].T, c=colors, s=80, marker='o',edgecolors='black', linewidths=0.5,label='Projected Queries')
-plt.xlim(-100, 100)
-plt.ylim(-100, 100)
-plt.xticks(np.arange(-100, 101, 20))
-plt.yticks(np.arange(-100, 101, 20))
-plt.gca().set_aspect('equal', adjustable='box')
-plt.legend()
-plt.tight_layout()
-plt.savefig('layer8_qk_tsne.png', dpi=300)
-plt.close()
+    )
+)
+Q_2d, Z_2d = np.split(projected, [len(Q)])
+V_2d = np.asarray(v_embedding)
+
+palette = [
+    "#FF0000", "#0055FF", "#00C000", "#FF00FF", "#FF9500", "#00D5E5",
+    "#800080", "#FFD700", "#A52A2A", "#FF69B4", "#006400", "#000080",
+    "#80D000", "#008080", "#FF4500", "#9370DB", "#808000",
+]
+assert len(Q) <= len(palette), "Query 数量超过了调色板的颜色数"
+colors = np.asarray(palette[:len(Q)])
+
+fig, ax = plt.subplots(figsize=(12, 12))
+ax.scatter(
+    *V_2d.T, c=colors[labels], s=5, alpha=0.35, linewidths=0,
+    label="Value Tokens V", zorder=1,
+)
+ax.scatter(
+    *Z_2d.T, c=colors, s=120, marker="o", edgecolors="black",
+    linewidths=0.8, label="Outputs Z", zorder=3,
+)
+ax.scatter(
+    *Q_2d.T, c=colors, s=120, marker="^", edgecolors="black",
+    linewidths=0.8, label="Queries Q", zorder=4,
+)
+# 坐标轴设置
+ax.set_xlim(-100, 100)
+ax.set_ylim(-100, 100)
+
+ax.set_xticks(np.arange(-100, 101, 20))
+ax.set_yticks(np.arange(-100, 101, 20))
+ax.set_aspect("equal", adjustable="box")
+ax.legend(loc="upper right", fontsize=12)
+fig.tight_layout()
+fig.savefig("layer0_qkv_tsne.png", dpi=300, bbox_inches="tight")
+plt.close(fig)
+
+from matplotlib.colors import LinearSegmentedColormap, Normalize
+
+# 读取原始 softmax 权重，只绘制前 16 个 Query
+attention = attn[batch, head].detach().float().cpu().numpy()
+assert attention.shape == (17, len(V_2d))
+attention_to_plot = attention[:16]
+
+# 复用总览图的坐标范围和刻度
+xlim, ylim = ax.get_xlim(), ax.get_ylim()
+xticks, yticks = ax.get_xticks(), ax.get_yticks()
+
+fig_attn, axes = plt.subplots(
+    4, 4,
+    figsize=(18, 18),
+    sharex=True,
+    sharey=True,
+    constrained_layout=True,
+)
+
+for i, panel in enumerate(axes.flat):
+    weights = attention_to_plot[i]
+    color = colors[i]
+
+    # 当前 Query 的最小权重为白色，最大权重为该 Query 的颜色
+    norm = Normalize(vmin=float(weights.min()), vmax=float(weights.max()))
+    cmap = LinearSegmentedColormap.from_list(
+        f"query_{i}", ["#ffffff", color]
+    )
+
+    # 先画低权重点，减少高权重点被遮挡
+    order = np.argsort(weights)
+    dots = panel.scatter(
+        V_2d[order, 0], V_2d[order, 1],
+        c=weights[order], cmap=cmap, norm=norm,
+        s=3, linewidths=0, zorder=1,
+    )
+
+    panel.scatter(
+        *Z_2d[i], color=color, marker="o", s=90,
+        edgecolors="black", linewidths=0.8,
+        label="Output Z", zorder=3,
+    )
+    panel.scatter(
+        *Q_2d[i], color=color, marker="^", s=55,
+        edgecolors="black", linewidths=0.8,
+        label="Query Q", zorder=4,
+    )
+
+    panel.set_title(f"Query {i}")
+    panel.set_xticks(xticks)
+    panel.set_yticks(yticks)
+    panel.set_xlim(xlim)
+    panel.set_ylim(ylim)
+    panel.set_aspect("equal", adjustable="box")
+
+    cbar = fig_attn.colorbar(
+        dots, ax=panel, fraction=0.046, pad=0.03,
+        format="%.1e",
+    )
+    cbar.ax.tick_params(labelsize=8)
+
+axes[0, 0].legend(loc="upper right", fontsize=8)
+fig_attn.savefig("layer0_qkv_attention_maps.png", dpi=300)
+plt.close(fig_attn)
 
 ######################### plot query similarity ########################
 

@@ -21,6 +21,8 @@ nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --devi
 nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block1 > survival_blca_block1.txt 2>&1 < /dev/null &
 nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block8 > survival_blca_block8.txt 2>&1 < /dev/null &
 
+python run_survival.py --eval_only --dataset TCGA-BLCA-20X --fold 1 --split-mode 5foldcv --output block8
+
 ```
 
 Both training scripts default to `--dataset TCGA-BLCA-20X`. They read inputs from `data/<dataset>` when it exists and from `TCGA/<dataset>` otherwise. Use `--csv` for a different label file. With a run name such as `--output block1`, checkpoints go to `checkpoints/<dataset>/<task>_<mode>_block1_foldN.pt`, where `<mode>` is `5fold` or `holdout`. Holdout uses `fold1`. An `--output` value containing a directory overrides the checkpoint base path, including for evaluating older runs.

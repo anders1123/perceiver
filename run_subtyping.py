@@ -287,16 +287,6 @@ def run_epoch(model, loader, device, description, optimizer=None, positive_index
     }
 
 
-@contextmanager
-def collect_query_similarity(perceiver, path):
-    perceiver.collect_qsim = True
-    try:
-        yield
-        with path.open('a', newline='') as file:
-            csv.writer(file).writerow(np.mean(perceiver.qsim, axis=0))
-    finally:
-        perceiver.collect_qsim = False
-        perceiver.qsim.clear()
 
 
 def print_run_config(stage, config, args, **settings):
@@ -421,8 +411,6 @@ def run_split(args, cases, case_labels, classes, config_dict, output, split, log
     default_mean_pool = checkpoint.get('mean_pool', False) if checkpoint is not None else False
     mean_pool = default_mean_pool if args.mean_pool is None else args.mean_pool
     model = SlideClassifier(config, len(classes), mean_pool=mean_pool).to(device)
-    perceiver = model.encoder.perceiver
-    perceiver.collect_qsim = False
     run_settings = dict(mean_pool=mean_pool, label_column=args.label_column,
                         positive_label=positive_label, classes=classes)
     class_indices = {label: index for index, label in enumerate(classes)}

@@ -95,8 +95,6 @@ class CrossAttention(nn.Module):
 
         q: Tensor = self.to_q(x)
 
-        # if PERCEIVER_DEBUG:
-        #     print("Cross-Attention wq:", self.similarity(q))
 
         q = q.reshape(Bx, Nx, self.heads, self.head_dim)
 
@@ -128,8 +126,6 @@ class CrossAttention(nn.Module):
             attn = sim.softmax(dim=-1)
             a = attn @ v
             a = a.transpose(1, 2)
-            if PERCEIVER_DEBUG:
-                print("Cross-Attention attn:", self.similarity(attn[0]))
 
         elif PERCEIVER_MEM_EFF_ATTN:
             assert q.shape == (Bx, Nx, self.heads, Dimx // self.heads)
@@ -339,7 +335,6 @@ class Perceiver(nn.Module):
             layers.append(layer)
         self.layers = nn.ModuleList(layers)
 
-        self.qsim = []
         self.collect_qsim = PERCEIVER_DEBUG
 
     def forward(self, context: Tensor, attn_mask: Tensor) -> Tensor:
@@ -363,9 +358,9 @@ class Perceiver(nn.Module):
 
         x = self.latents.unsqueeze(0).expand(B, -1, -1)
 
-        sim = []
+        queries = []
         if self.collect_qsim:
-            sim.append(self.similarity(x, per_sample=True))
+            queries.append(x.detach().cpu())
 
         kvt = None
         for i, l in enumerate(self.layers):
@@ -379,18 +374,15 @@ class Perceiver(nn.Module):
 
             x = xattn_out + x
 
-            ff_out = xattn['ff'](x)
+            if self.collect_qsim:
+                queries.append(x.detach().cpu())
 
-            # if PERCEIVER_DEBUG:
-                # print(i, "Cross-Attention xattn:", self.similarity(xattn_out))
-                # print(i, "Cross-Attention xattn+x:", self.similarity(x))
+            ff_out = xattn['ff'](x)
 
             x = ff_out + x
 
             if self.collect_qsim:
-                sim.append(self.similarity(x, per_sample=True))
-            # if PERCEIVER_DEBUG:
-            #     print(i, "Cross-Attention ff+x:", sim[-1][0] if self.collect_qsim else self.similarity(x))
+                queries.append(x.detach().cpu())
 
             tf = l['tf']  # type: ignore
             for j, mhsa in enumerate(l['tf']):
@@ -401,16 +393,25 @@ class Perceiver(nn.Module):
 
                 x = x + mhsa_out
 
-                # if PERCEIVER_DEBUG:
-                    # print(i, j, "MHSA + residual:", self.similarity(x))
+                if self.collect_qsim:
+                    queries.append(x.detach().cpu())
 
                 ff_out = mhsa['ff'](x)
 
                 x = x + ff_out
+
                 if self.collect_qsim:
-                    sim.append(self.similarity(x, per_sample=True))
+                    queries.append(x.detach().cpu())
+                    
         if self.collect_qsim:
-            self.qsim.extend(map(list, zip(*sim)))
+            from pathlib import Path
+            out = Path("outputs/CRC_subtyping_block1")
+            out.mkdir(exist_ok=True)
+            index = max(
+                (int(p.stem) for p in out.glob("*.pt") if p.stem.isdecimal()),
+                default=-1,
+            ) + 1
+            torch.save(7, out / f"{index}.pt")
 
         return x
 

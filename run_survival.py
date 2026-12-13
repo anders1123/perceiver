@@ -18,7 +18,7 @@ from tqdm import tqdm
 if __package__:
     from .configuring_prism import PerceiverConfig
     from .run_subtyping import (
-        DEFAULT_DATASET, SlideClassifier, collect_query_similarity, iter_feature_files, print_run_config, read_fold,
+        DEFAULT_DATASET, SlideClassifier, iter_feature_files, print_run_config, read_fold,
         resolve_dataset_paths,
     )
     from .survival_yjx.loss import discrete_time_survival_loss
@@ -27,7 +27,7 @@ if __package__:
 else:
     from configuring_prism import PerceiverConfig
     from run_subtyping import (
-        DEFAULT_DATASET, SlideClassifier, collect_query_similarity, iter_feature_files, print_run_config, read_fold,
+        DEFAULT_DATASET, SlideClassifier, iter_feature_files, print_run_config, read_fold,
         resolve_dataset_paths,
     )
     from survival_yjx.loss import discrete_time_survival_loss
@@ -301,8 +301,6 @@ def run_split(args, patients, config_dict, output, split, log_path, fold):
     config = PerceiverConfig(**config_dict)
     mean_pool = default_mean_pool if args.mean_pool is None else args.mean_pool
     model = SlideClassifier(config, len(cut_points) + 1, mean_pool=mean_pool).to(device)
-    perceiver = model.encoder.perceiver
-    perceiver.collect_qsim = False
     run_settings = dict(mean_pool=mean_pool, time_column=args.time_column,
                         censorship_column=args.censorship_column, num_bins=len(cut_points) + 1, cut_points=cut_points)
     loader_options = dict(

@@ -18,7 +18,7 @@
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/run_survival.py",
-            "args": ["--dataset", "TCGA-CRC-20X", "--split-mode", "5foldcv", "--eval-only", "--fold", "1", "--output", "block8"],
+            "args": ["--dataset", "TCGA-CRC-20X", "--split-mode", "5foldcv", "--eval-only", "--fold", "1", "--output", "block1"],
             "console": "integratedTerminal",
             "justMyCode": false,
             // "env": {
@@ -32,7 +32,7 @@
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/run_subtyping.py",
-            "args": ["--eval-only", "--output", "${workspaceFolder}/checkpoints/subtyping_best_share.pt"],
+            "args": ["--dataset", "TCGA-CRC-20X", "--split-mode", "5foldcv", "--eval-only", "--fold", "1", "--output", "block1"],
             "console": "integratedTerminal",
             "justMyCode": false,
             // "env": {
