@@ -25,7 +25,7 @@ python run_survival.py --eval_only --dataset TCGA-BLCA-20X --fold 1 --split-mode
 
 ```
 
-Both training scripts default to `--dataset TCGA-BLCA-20X`. They read inputs from `data/<dataset>` when it exists and from `TCGA/<dataset>` otherwise. Use `--csv` for a different label file. The default `--extractor ctranspath` reads each slide's `features/ctranspath/*.pt`. Use `--extractor virchow` to read `features/virchow/*.pt` instead. For features with a different width, pass `--config` with `perceiver_config.context_dim` set to the feature width.
+Both training scripts default to `--dataset TCGA-BLCA-20X` and read features from `data/<extractor>/<dataset>/<slide>/features/<extractor>/*.pt`. The default extractor is `ctranspath`. Labels and fold CSVs can live alongside the selected extractor's slides or be shared from `data/ctranspath/<dataset>`. The older `data/<dataset>` and `TCGA/<dataset>` layouts are also accepted. Use `--csv` for a different label file or `--features-root` for a different feature root. For features with a different width, pass `--config` with `perceiver_config.context_dim` set to the feature width.
 
 With a run name such as `--output block1`, checkpoints go to `checkpoints/<dataset>/<extractor>_<task>_<mode>_block1_foldN.pt`, where `<mode>` is `5fold` or `holdout`. Holdout uses `fold1`. An `--output` value containing a directory overrides the checkpoint base directory. Use the same `--extractor` for evaluation. CTransPath evaluation also accepts legacy checkpoint names when the prefixed checkpoint is missing.
 

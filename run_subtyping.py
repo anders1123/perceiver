@@ -47,12 +47,24 @@ def resolve_dataset_paths(parser, args, csv_name, checkpoint_name):
         parser.error('--dataset must be a non-empty directory name')
     if not args.extractor.strip() or args.extractor == '..' or Path(args.extractor).name != args.extractor:
         parser.error('--extractor must be a non-empty directory name')
-    data_dir = ROOT / 'data' / args.dataset
-    if not data_dir.is_dir():
-        data_dir = ROOT / 'TCGA' / args.dataset
-    args.csv = args.csv or data_dir / csv_name
-    args.features_root = args.features_root or data_dir
+    feature_dir = ROOT / 'data' / args.extractor / args.dataset
+    legacy_dirs = (ROOT / 'data' / args.dataset, ROOT / 'TCGA' / args.dataset)
+    args.features_root = args.features_root or next(
+        (path for path in (feature_dir, *legacy_dirs) if path.is_dir()), feature_dir,
+    )
+    metadata_dirs = (feature_dir, ROOT / 'data' / 'ctranspath' / args.dataset, *legacy_dirs)
+    args.csv = args.csv or next(
+        (path / csv_name for path in metadata_dirs if (path / csv_name).is_file()),
+        feature_dir / csv_name,
+    )
     task, default_name = checkpoint_name.split('_', 1)
+    split_patterns = [f'{task}_splits_[0-4].csv']
+    if task == 'subtyping' and args.dataset == DEFAULT_DATASET:
+        split_patterns.append('survival_splits_[0-4].csv')
+    split_dir = next(
+        (path for pattern in split_patterns for path in metadata_dirs if any(path.glob(pattern))),
+        args.csv.parent,
+    )
     mode = '5fold' if args.split_mode == '5foldcv' else 'holdout'
     task_prefix = f'{task}_'
     mode_prefix = f'{task_prefix}{mode}_'
@@ -71,7 +83,7 @@ def resolve_dataset_paths(parser, args, csv_name, checkpoint_name):
         if not run_name.startswith(prefix):
             run_name = prefix + run_name.removeprefix(feature_prefix).removeprefix(task_prefix)
     args.log_dir = ROOT / 'outputs' / args.dataset / run_name
-    return data_dir
+    return split_dir
 
 
 class SlideDataset(Dataset):
