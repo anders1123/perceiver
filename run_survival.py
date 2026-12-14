@@ -215,13 +215,13 @@ def main():
         description='Train and test a Prism Perceiver for patient-level survival prediction.',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument('--config', type=Path, default=ROOT / 'config_survival.json')
+    parser.add_argument('--config', type=Path)
     parser.add_argument('--dataset', default=DEFAULT_DATASET, help='Dataset directory name.')
     parser.add_argument('--csv', type=Path,
                         help='CSV with case_id, slide or slide_id, and survival targets.')
     parser.add_argument('--features-root', type=Path,
                         help='Root containing features/<extractor>/*.pt files.')
-    parser.add_argument('--extractor', default='ctranspath', help='Feature directory name under each slide’s features directory.')
+    parser.add_argument('--extractor', help='Feature directory name. Defaults to ctranspath, or virchow with --output prism.')
     parser.add_argument('--time-column', default='survival_days')
     parser.add_argument('--censorship-column', default='censorship', help='1 = censored, 0 = event.')
     parser.add_argument('--num-bins', type=int, default=4)
@@ -239,13 +239,15 @@ def main():
     parser.add_argument('--num-workers', type=int, default=4)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
-    parser.add_argument('--output', type=Path, help='Run name under checkpoints/<dataset>, or an explicit checkpoint path.')
+    parser.add_argument('--output', type=Path,
+                        help='Run name or checkpoint path. Use prism to train with a frozen PRISM encoder.')
     parser.add_argument('--eval-only', '--eval_only', action='store_true',
                         help='Evaluate the saved test sets, or validation sets for folds without a test set.')
     parser.add_argument('--fold', type=int, choices=range(1, 6),
                         help='Train or evaluate only this fold with --split-mode 5foldcv.')
     args = parser.parse_args()
     data_dir = resolve_dataset_paths(parser, args, 'survival_labels.csv', 'survival_best_share_noresi.pt')
+    args.config = args.config or ROOT / ('config.json' if args.pretrained_prism else 'config_survival.json')
     validate_stopping_arguments(parser, args)
     if args.num_bins < 2:
         parser.error('--num-bins must be at least 2')
@@ -300,7 +302,8 @@ def run_split(args, patients, config_dict, output, split, log_path, fold):
     device = torch.device(args.device)
     config = PerceiverConfig(**config_dict)
     mean_pool = default_mean_pool if args.mean_pool is None else args.mean_pool
-    model = SlideClassifier(config, len(cut_points) + 1, mean_pool=mean_pool).to(device)
+    model = SlideClassifier(config, len(cut_points) + 1, mean_pool=mean_pool,
+                            pretrained_prism=args.pretrained_prism and not args.eval_only).to(device)
     run_settings = dict(mean_pool=mean_pool, time_column=args.time_column,
                         censorship_column=args.censorship_column, num_bins=len(cut_points) + 1, cut_points=cut_points)
     loader_options = dict(
@@ -318,7 +321,8 @@ def run_split(args, patients, config_dict, output, split, log_path, fold):
 
     eval_loader = make_loader(eval_ids)
     if not args.eval_only:
-        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+        params = model.head.parameters() if args.pretrained_prism else model.parameters()
+        optimizer = torch.optim.AdamW(params, lr=args.lr, weight_decay=args.weight_decay)
         print_run_config('Train', config, args, optimizer=type(optimizer).__name__, **run_settings)
         train_loader = make_loader(train_ids, training=True)
         val_loader = make_loader(val_ids) if has_test else eval_loader

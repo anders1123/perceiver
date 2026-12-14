@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from safetensors import safe_open
 from torch import nn
 from torch.nn.utils.rnn import pad_sequence
 from torch.utils.data import DataLoader, Dataset
@@ -39,6 +40,9 @@ SUMMARY_METRICS = {
 
 
 def resolve_dataset_paths(parser, args, csv_name, checkpoint_name):
+    args.pretrained_prism = args.output in (Path('prism'), Path('prism.pt'))
+    if args.extractor is None:
+        args.extractor = 'virchow' if args.pretrained_prism else 'ctranspath'
     if not args.dataset.strip() or args.dataset == '..' or Path(args.dataset).name != args.dataset:
         parser.error('--dataset must be a non-empty directory name')
     if not args.extractor.strip() or args.extractor == '..' or Path(args.extractor).name != args.extractor:
@@ -220,10 +224,27 @@ def load_subtyping_fold(path, cases):
 
 
 class SlideClassifier(nn.Module):
-    def __init__(self, config, num_classes, *, mean_pool=False):
+    def __init__(self, config, num_classes, *, mean_pool=False, pretrained_prism=False):
         super().__init__()
         self.encoder = PerceiverResampler(config, return_attn=False, mean_pool=mean_pool)
         self.head = nn.Linear(config.latent_dim, num_classes)
+        self.pretrained_prism = pretrained_prism
+        if pretrained_prism:
+            prefix = 'image_resampler.'
+            with safe_open(ROOT / 'model.safetensors', framework='pt') as weights:
+                state = {key.removeprefix(prefix): weights.get_tensor(key)
+                         for key in weights.keys() if key.startswith(prefix)}
+                for alias, source in (weights.metadata() or {}).items():
+                    if alias.startswith(prefix) and source.startswith(prefix):
+                        state[alias.removeprefix(prefix)] = state[source.removeprefix(prefix)]
+                self.encoder.load_state_dict(state)
+            self.encoder.requires_grad_(False).eval()
+
+    def train(self, mode=True):
+        super().train(mode)
+        if self.pretrained_prism:
+            self.encoder.eval()
+        return self
 
     def forward(self, tiles, mask):
         return self.head(self.encoder(tiles, tile_mask=mask)['image_embedding'])
@@ -316,13 +337,13 @@ def main():
         description='Train a Prism Perceiver for WSI subtyping.',
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument('--config', type=Path, default=ROOT / 'config_subtyping.json')
+    parser.add_argument('--config', type=Path)
     parser.add_argument('--dataset', default=DEFAULT_DATASET, help='Dataset directory name.')
     parser.add_argument('--csv', type=Path,
                         help='CSV with case_id, slide or slide_id, and subtype labels.')
     parser.add_argument('--features-root', type=Path,
                         help='Root containing features/<extractor>/*.pt files.')
-    parser.add_argument('--extractor', default='ctranspath', help='Feature directory name under each slide’s features directory.')
+    parser.add_argument('--extractor', help='Feature directory name. Defaults to ctranspath, or virchow with --output prism.')
     parser.add_argument('--label-column', default='label', help='CSV column with subtype labels.')
     parser.add_argument('--positive-label', help='Positive class for PR-AUC. Defaults to the last '
                         'class in sorted order for binary labels, or macro PR-AUC for multiclass.')
@@ -340,13 +361,15 @@ def main():
     parser.add_argument('--num-workers', type=int, default=4)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
-    parser.add_argument('--output', type=Path, help='Run name under checkpoints/<dataset>, or an explicit checkpoint path.')
+    parser.add_argument('--output', type=Path,
+                        help='Run name or checkpoint path. Use prism to train with a frozen PRISM encoder.')
     parser.add_argument('--eval-only', '--eval_only', action='store_true',
                         help='Evaluate saved test sets, or saved validation sets for folds without a test set.')
     parser.add_argument('--fold', type=int, choices=range(1, 6),
                         help='Train or evaluate only this fold with --split-mode 5foldcv.')
     args = parser.parse_args()
     data_dir = resolve_dataset_paths(parser, args, 'subtyping_labels.csv', 'subtyping_best_share.pt')
+    args.config = args.config or ROOT / ('config.json' if args.pretrained_prism else 'config_subtyping.json')
     validate_stopping_arguments(parser, args)
     five_fold = args.split_mode == '5foldcv'
     if args.fold is not None and not five_fold:
@@ -416,7 +439,8 @@ def run_split(args, cases, case_labels, classes, config_dict, output, split, log
     config = PerceiverConfig(**config_dict)
     default_mean_pool = checkpoint.get('mean_pool', False) if checkpoint is not None else False
     mean_pool = default_mean_pool if args.mean_pool is None else args.mean_pool
-    model = SlideClassifier(config, len(classes), mean_pool=mean_pool).to(device)
+    model = SlideClassifier(config, len(classes), mean_pool=mean_pool,
+                            pretrained_prism=args.pretrained_prism and not args.eval_only).to(device)
     run_settings = dict(mean_pool=mean_pool, label_column=args.label_column,
                         positive_label=positive_label, classes=classes)
     class_indices = {label: index for index, label in enumerate(classes)}
@@ -434,7 +458,8 @@ def run_split(args, cases, case_labels, classes, config_dict, output, split, log
 
     eval_loader = make_loader(eval_ids)
     if checkpoint is None:
-        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+        params = model.head.parameters() if args.pretrained_prism else model.parameters()
+        optimizer = torch.optim.AdamW(params, lr=args.lr, weight_decay=args.weight_decay)
         print_run_config('Train', config, args, checkpoint=output, optimizer=type(optimizer).__name__, **run_settings)
         train_loader = make_loader(train_ids, training=True)
         val_loader = make_loader(val_ids) if has_test else eval_loader
