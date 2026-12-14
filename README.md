@@ -23,6 +23,19 @@ nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --outp
 
 python run_survival.py --eval_only --dataset TCGA-BLCA-20X --fold 1 --split-mode 5foldcv --output block8
 
+
+
+
+nohup python run_survival.py --dataset TCGA-BLCA-20X --extractor virchow2 --split-mode 5foldcv --output block8 > virchow2_survival_blca_block8.txt 2>&1 < /dev/null &
+nohup python run_survival.py --dataset TCGA-CRC-20X --extractor virchow2 --split-mode 5foldcv --output block8 > virchow2_survival_crc_block8.txt 2>&1 < /dev/null &
+nohup python run_subtyping.py --dataset TCGA-CRC-20X --extractor virchow2 --split-mode 5foldcv --output block8 > virchow2_subtyping_crc_block8.txt 2>&1 < /dev/null &
+
+
+nohup python run_survival.py --dataset TCGA-CRC-20X --extractor virchow  --split-mode 5foldcv --output prism > survival_crc_prism.txt 2>&1 < /dev/null &
+nohup python run_subtyping.py --dataset TCGA-CRC-20X --extractor virchow --split-mode 5foldcv --output prism > subtyping_crc_prism.txt 2>&1 < /dev/null &
+nohup python run_subtyping.py --dataset TCGA-BLCA-20X --extractor virchow --split-mode 5foldcv --output prism > subtyping_blca_prism.txt 2>&1 < /dev/null &
+
+
 ```
 
 Both training scripts default to `--dataset TCGA-BLCA-20X` and read features from `data/<extractor>/<dataset>/<slide>/features/<extractor>/*.pt`. The default extractor is `ctranspath`. Labels and fold CSVs can live alongside the selected extractor's slides or be shared from `data/ctranspath/<dataset>`. The older `data/<dataset>` and `TCGA/<dataset>` layouts are also accepted. Use `--csv` for a different label file or `--features-root` for a different feature root. For features with a different width, pass `--config` with `perceiver_config.context_dim` set to the feature width.
