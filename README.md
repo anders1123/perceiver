@@ -25,13 +25,15 @@ python run_survival.py --eval_only --dataset TCGA-BLCA-20X --fold 1 --split-mode
 
 ```
 
-Both training scripts default to `--dataset TCGA-BLCA-20X`. They read inputs from `data/<dataset>` when it exists and from `TCGA/<dataset>` otherwise. Use `--csv` for a different label file. With a run name such as `--output block1`, checkpoints go to `checkpoints/<dataset>/<task>_<mode>_block1_foldN.pt`, where `<mode>` is `5fold` or `holdout`. Holdout uses `fold1`. An `--output` value containing a directory overrides the checkpoint base path, including for evaluating older runs.
+Both training scripts default to `--dataset TCGA-BLCA-20X`. They read inputs from `data/<dataset>` when it exists and from `TCGA/<dataset>` otherwise. Use `--csv` for a different label file. The default `--extractor ctranspath` reads each slide's `features/ctranspath/*.pt`. Use `--extractor virchow` to read `features/virchow/*.pt` instead. For features with a different width, pass `--config` with `perceiver_config.context_dim` set to the feature width.
+
+With a run name such as `--output block1`, checkpoints go to `checkpoints/<dataset>/<extractor>_<task>_<mode>_block1_foldN.pt`, where `<mode>` is `5fold` or `holdout`. Holdout uses `fold1`. An `--output` value containing a directory overrides the checkpoint base directory. Use the same `--extractor` for evaluation. CTransPath evaluation also accepts legacy checkpoint names when the prefixed checkpoint is missing.
 
 Subtyping reads `subtyping_labels.csv` and uses `subtyping_splits_0.csv` through `subtyping_splits_4.csv` in five-fold mode. BLCA subtyping also accepts the shared `survival_splits_0.csv` through `survival_splits_4.csv` when dedicated subtyping splits are absent. Survival reads `survival_labels.csv` and uses the `survival_splits_*.csv` files. Use `--fold 1` through `--fold 5` to run one fold.
 
 Subtyping five-fold mode groups slides by `patient_id` when available. Both tasks save two checkpoints per split. The primary output uses the highest validation PR-AUC for subtyping or C-index for survival. The checkpoint with the lowest validation loss adds `_best_loss` before the file extension. Both criteria start at the epoch set by `--min-epochs`, which defaults to epoch 15 and includes that epoch. Early stopping is off by default. Enable it with `--early-stopping` and set `--patience` to control how many eligible epochs without validation metric improvement are allowed.
 
-Both scripts write epoch results to `outputs/<dataset>/<task>_<mode>_<run>/training_log.csv`. A single-fold run adds a `foldN/` subdirectory for its CSV. The CSV includes test columns when the split has a test set. Full five-fold training reports validation mean and standard deviation for both checkpoint criteria, plus test results when available. `--eval-only` evaluates both saved checkpoints when present and uses the saved test IDs, or saved validation IDs for folds without a test set.
+Both scripts write epoch results to `outputs/<dataset>/<extractor>_<task>_<mode>_<run>/training_log.csv`. A single-fold run adds a `foldN/` subdirectory for its CSV. The CSV includes test columns when the split has a test set. Full five-fold training reports validation mean and standard deviation for both checkpoint criteria, plus test results when available. `--eval-only` evaluates both saved checkpoints when present and uses the saved test IDs, or saved validation IDs for folds without a test set.
 
 
 

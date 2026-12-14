@@ -221,7 +221,7 @@ def main():
                         help='CSV with case_id, slide or slide_id, and survival targets.')
     parser.add_argument('--features-root', type=Path,
                         help='Root containing features/<extractor>/*.pt files.')
-    parser.add_argument('--extractor', default='ctranspath')
+    parser.add_argument('--extractor', default='ctranspath', help='Feature directory name under each slide’s features directory.')
     parser.add_argument('--time-column', default='survival_days')
     parser.add_argument('--censorship-column', default='censorship', help='1 = censored, 0 = event.')
     parser.add_argument('--num-bins', type=int, default=4)

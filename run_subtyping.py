@@ -41,6 +41,8 @@ SUMMARY_METRICS = {
 def resolve_dataset_paths(parser, args, csv_name, checkpoint_name):
     if not args.dataset.strip() or args.dataset == '..' or Path(args.dataset).name != args.dataset:
         parser.error('--dataset must be a non-empty directory name')
+    if not args.extractor.strip() or args.extractor == '..' or Path(args.extractor).name != args.extractor:
+        parser.error('--extractor must be a non-empty directory name')
     data_dir = ROOT / 'data' / args.dataset
     if not data_dir.is_dir():
         data_dir = ROOT / 'TCGA' / args.dataset
@@ -48,18 +50,22 @@ def resolve_dataset_paths(parser, args, csv_name, checkpoint_name):
     args.features_root = args.features_root or data_dir
     task, default_name = checkpoint_name.split('_', 1)
     mode = '5fold' if args.split_mode == '5foldcv' else 'holdout'
-    prefix = f'{task}_{mode}_'
+    task_prefix = f'{task}_'
+    mode_prefix = f'{task_prefix}{mode}_'
+    feature_prefix = f'{args.extractor}_'
+    prefix = feature_prefix + mode_prefix
     if args.output is None or args.output.parent == Path('.'):
         name = (args.output.name if args.output is not None else default_name).removesuffix('.pt')
-        run_name = name if name.startswith(prefix) else f'{prefix}{name}'
+        run_name = name if name.startswith(prefix) else prefix + name.removeprefix(mode_prefix)
         filename = f'{run_name}_fold1.pt' if mode == 'holdout' else f'{run_name}.pt'
         args.output = ROOT / 'checkpoints' / args.dataset / filename
     else:
-        if not args.output.name.startswith(f'{task}_'):
-            args.output = args.output.with_name(f'{task}_{args.output.name}')
+        if not args.output.name.startswith(feature_prefix):
+            name = task_prefix + args.output.name.removeprefix(task_prefix)
+            args.output = args.output.with_name(feature_prefix + name)
         run_name = args.output.stem
         if not run_name.startswith(prefix):
-            run_name = prefix + run_name.removeprefix(f'{task}_')
+            run_name = prefix + run_name.removeprefix(feature_prefix).removeprefix(task_prefix)
     args.log_dir = ROOT / 'outputs' / args.dataset / run_name
     return data_dir
 
@@ -99,7 +105,7 @@ def iter_feature_files(features_root, extractor):
             subdirs.clear()
             continue
         visited.add(target)
-        yield from directory.glob(f'features/{extractor}/*.pt')
+        yield from (directory / 'features' / extractor).glob('*.pt')
 
 
 def load_slides(csv_path, features_root, extractor, label_column, *, by_patient=False):
@@ -316,7 +322,7 @@ def main():
                         help='CSV with case_id, slide or slide_id, and subtype labels.')
     parser.add_argument('--features-root', type=Path,
                         help='Root containing features/<extractor>/*.pt files.')
-    parser.add_argument('--extractor', default='ctranspath')
+    parser.add_argument('--extractor', default='ctranspath', help='Feature directory name under each slide’s features directory.')
     parser.add_argument('--label-column', default='label', help='CSV column with subtype labels.')
     parser.add_argument('--positive-label', help='Positive class for PR-AUC. Defaults to the last '
                         'class in sorted order for binary labels, or macro PR-AUC for multiclass.')

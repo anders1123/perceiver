@@ -93,6 +93,10 @@ def run_experiment(args, folds, run_split, log_metrics, metric_names):
             output = output.with_name(f'{output.stem}_fold{fold}{output.suffix}')
             print(f'Fold {fold}/5 | checkpoint: {output}', flush=True)
         if args.eval_only:
+            if args.extractor == 'ctranspath' and not output.is_file():
+                legacy_output = output.with_name(output.name.removeprefix('ctranspath_'))
+                if legacy_output.is_file():
+                    output = legacy_output
             stage = 'test' if has_test else 'validation'
             fold_scores = {(stage, 'Metric'): run_split(output, split, log_path, fold)}
             loss_path = best_loss_path(output)

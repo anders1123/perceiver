@@ -137,7 +137,7 @@ def metric_matrix(q):
 
 def summarize_task(directory, task, blocks):
     paths = sorted(
-        (p for p in directory.glob('*.pt') if p.stem.isascii() and p.stem.isdecimal()),
+        (p for p in directory.glob('*.pt') if p.stem.isascii() and p.stem.isdecimal() and not p.is_symlink()),
         key=lambda p: int(p.stem),
     )
     if not paths:
