@@ -25,7 +25,7 @@ print(inspect.getfile(type(model)))
 # embedding_data = torch.load('TCGAvirchow/TCGA-2F-A9KP-01Z-00-DX1.3CDF534E-958F-4467-AA7E-FD3C5A86AAAA.svs.pt', weights_only=False)
 # tile_embeddings = torch.from_numpy(embedding_data['features']).unsqueeze(0).to('cuda')
 
-embedding_data = torch.load('data/ctranspath/TCGA-PRISM/TCGA-B6-A0WZ-01Z-00-DX1.6CFB236E-36F5-43D6-8DE3-C4ECBD3C14C6.pth', weights_only=False)
+embedding_data = torch.load('data/virchow/TCGA-PRISM/TCGA-B6-A0WZ-01Z-00-DX1.6CFB236E-36F5-43D6-8DE3-C4ECBD3C14C6.pth', weights_only=False)
 tile_embeddings = embedding_data['embeddings'].unsqueeze(0).to('cuda')
 print(tile_embeddings.shape)  # (batch_size, tile_seq_len, tile_embed_dim)
 # > torch.Size([1, 12137, 2560])

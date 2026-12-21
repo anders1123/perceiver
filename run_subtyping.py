@@ -101,15 +101,15 @@ class SlideDataset(Dataset):
         features = torch.as_tensor(data['features'] if isinstance(data, dict) else data)
         if features.ndim != 2 or features.shape[1] != self.dim or len(features) == 0:
             raise ValueError(f'{path}: expected non-empty [tiles, {self.dim}], got {features.shape}')
-        return features.float(), label
+        return features.float(), label, path.stem.removesuffix('.svs')
 
 
 def collate_slides(batch):
-    features, labels = zip(*batch)
+    features, labels, slide_ids = zip(*batch)
     tiles = pad_sequence(features, batch_first=True)
     lengths = torch.tensor([len(slide) for slide in features])
     mask = torch.arange(tiles.shape[1]) < lengths[:, None]
-    return tiles, mask, torch.tensor(labels)
+    return tiles, mask, torch.tensor(labels), slide_ids
 
 
 def iter_feature_files(features_root, extractor):
@@ -285,7 +285,7 @@ def run_epoch(model, loader, device, description, optimizer=None, positive_index
     loss_sum = correct = count = 0
     epoch_logits, epoch_labels = [], []
     with torch.set_grad_enabled(training), tqdm(loader, desc=description, dynamic_ncols=True) as bar:
-        for tiles, mask, labels in bar:
+        for tiles, mask, labels, slide_ids in bar:
             tiles, mask, labels = (
                 tensor.to(device, non_blocking=True) for tensor in (tiles, mask, labels)
             )
@@ -492,7 +492,7 @@ def run_split(args, cases, case_labels, classes, config_dict, output, split, log
             loaders['Test'] = eval_loader
         return train_epochs(
             args, model, optimizer, device, loaders, partial(run_epoch, positive_index=positive_index),
-            output=output, log_path=log_path, fold=fold, log_metrics=LOG_METRICS, primary_metric='pr_auc',
+            output=output, log_path=log_path, fold=fold, log_metrics=LOG_METRICS, primary_metric='weighted_acc',
             metric_names=SUMMARY_METRICS,
             checkpoint_metadata={
                 'classes': classes, 'perceiver_config': config_dict, 'positive_label': positive_label,

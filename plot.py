@@ -3,7 +3,7 @@
 
 import numpy as np
 import matplotlib.pyplot as plt
-from sklearn.decomposition import PCA
+from matplotlib.colors import LinearSegmentedColormap, Normalize, hsv_to_rgb
 from openTSNE import TSNE
 
 batch, head = 0, 0
@@ -12,48 +12,43 @@ batch, head = 0, 0
 Q = (q[batch, head].detach().float() / self.scale).cpu().numpy()
 V = v[batch, head].detach().float().cpu().numpy()
 Z = a[batch, :, head, :].detach().float().cpu().numpy()
+attention = attn[batch, head].detach()
 
 assert Q.shape == Z.shape
 assert Q.shape[1] == V.shape[1]
-assert attn[batch, head].shape == (len(Q), len(V))
+assert attention.shape == (len(Q), len(V))
 
 # 每个 Value token 用注意力权重最大的 Query 的颜色
-labels = attn[batch, head].detach().float().argmax(dim=0).cpu().numpy()
+labels = attention.argmax(dim=0).cpu().numpy()
 
-# 只用 V 拟合 PCA，再用同一套投影处理三组特征
-pca = PCA(n_components=50, random_state=42).fit(V)
-V_pca = pca.transform(V)
-Q_pca = pca.transform(Q)
-Z_pca = pca.transform(Z)
 
 # 只用 V 建立二维嵌入
 v_embedding = TSNE(
     n_components=2,
     perplexity=30,
     metric="cosine",
-    initialization="pca",
+    initialization="random",  # 修改
     random_state=42,
     n_jobs=4,
     verbose=True,
-).fit(V_pca)
+).fit(V)  # 修改
 
 # 把 Q 和 Z 映射到 V 的二维嵌入中
 projected = np.asarray(
     v_embedding.transform(
-        np.concatenate([Q_pca, Z_pca], axis=0),
+        np.concatenate([Q, Z], axis=0),  # 修改
         perplexity=30,
     )
 )
 Q_2d, Z_2d = np.split(projected, [len(Q)])
 V_2d = np.asarray(v_embedding)
 
-palette = [
-    "#FF0000", "#0055FF", "#00C000", "#FF00FF", "#FF9500", "#00D5E5",
-    "#800080", "#FFD700", "#A52A2A", "#FF69B4", "#006400", "#000080",
-    "#80D000", "#008080", "#FF4500", "#9370DB", "#808000",
-]
-assert len(Q) <= len(palette), "Query 数量超过了调色板的颜色数"
-colors = np.asarray(palette[:len(Q)])
+# 用黄金比例步长分配色相，同一 Query 编号在两张图中使用相同颜色
+query_indices = np.arange(len(Q))
+hues = (query_indices * ((5 ** 0.5 - 1) / 2)) % 1
+colors = hsv_to_rgb(np.column_stack((
+    hues, np.full(len(Q), 0.85), np.full(len(Q), 0.85),
+)))
 
 fig, ax = plt.subplots(figsize=(12, 12))
 ax.scatter(
@@ -80,27 +75,28 @@ fig.tight_layout()
 fig.savefig("layer0_qkv_tsne.png", dpi=300, bbox_inches="tight")
 plt.close(fig)
 
-from matplotlib.colors import LinearSegmentedColormap, Normalize
-
-# 读取原始 softmax 权重，只绘制前 16 个 Query
-attention = attn[batch, head].detach().float().cpu().numpy()
-assert attention.shape == (17, len(V_2d))
-attention_to_plot = attention[:16]
+# 超过 16 个 Query 时，按获得最大注意力权重的 Patch 数量选前 16 个
+if len(query_indices) > 16:
+    patch_counts = np.bincount(labels, minlength=len(Q))
+    query_indices = np.argsort(-patch_counts, kind="stable")[:16]
+attention_to_plot = attention[query_indices.tolist()].float().cpu().numpy()
 
 # 复用总览图的坐标范围和刻度
 xlim, ylim = ax.get_xlim(), ax.get_ylim()
 xticks, yticks = ax.get_xticks(), ax.get_yticks()
 
+ncols = min(4, len(query_indices))
+nrows = (len(query_indices) + ncols - 1) // ncols
 fig_attn, axes = plt.subplots(
-    4, 4,
-    figsize=(18, 18),
+    nrows, ncols,
+    figsize=(4.5 * ncols, 4.5 * nrows),
     sharex=True,
     sharey=True,
+    squeeze=False,
     constrained_layout=True,
 )
 
-for i, panel in enumerate(axes.flat):
-    weights = attention_to_plot[i]
+for panel, i, weights in zip(axes.flat, query_indices, attention_to_plot):
     color = colors[i]
 
     # 当前 Query 的最小权重为白色，最大权重为该 Query 的颜色
@@ -141,9 +137,75 @@ for i, panel in enumerate(axes.flat):
     )
     cbar.ax.tick_params(labelsize=8)
 
+for panel in axes.flat[len(query_indices):]:
+    panel.set_visible(False)
+
 axes[0, 0].legend(loc="upper right", fontsize=8)
 fig_attn.savefig("layer0_qkv_attention_maps.png", dpi=300)
 plt.close(fig_attn)
+
+######### Kmeans for tSNE
+
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib import cm
+from sklearn.cluster import KMeans
+
+# 对 PCA 之前的原始 V 做 K-means，类别数 = Q 数量
+n_clusters = len(Q)
+kmeans = KMeans(
+    n_clusters=n_clusters,
+    random_state=42,
+    n_init="auto",
+).fit(V)
+cluster_labels = kmeans.labels_  # shape: [Nv]
+
+# tab20 调色板（离散色，适合聚类）
+palette = plt.colormaps["tab20"].resampled(n_clusters)
+cluster_colors = palette(cluster_labels)  # shape: [Nv, 4] -> 取前 3 列
+
+fig2, ax2 = plt.subplots(figsize=(12, 12))
+ax2.scatter(
+    *V_2d.T,
+    c=cluster_colors[:, :3],
+    s=5,
+    alpha=0.35,
+    linewidths=0,
+    label="Value Tokens V (KMeans)",
+    zorder=1,
+)
+ax2.scatter(
+    *Z_2d.T,
+    c=colors,
+    s=120,
+    marker="o",
+    edgecolors="black",
+    linewidths=0.8,
+    label="Outputs Z",
+    zorder=3,
+)
+ax2.scatter(
+    *Q_2d.T,
+    c=colors,
+    s=120,
+    marker="^",
+    edgecolors="black",
+    linewidths=0.8,
+    label="Queries Q",
+    zorder=4,
+)
+
+ax2.set_xlim(-100, 100)
+ax2.set_ylim(-100, 100)
+ax2.set_xticks(np.arange(-100, 101, 20))
+ax2.set_yticks(np.arange(-100, 101, 20))
+ax2.set_aspect("equal", adjustable="box")
+ax2.legend(loc="upper right", fontsize=12)
+fig2.tight_layout()
+fig2.savefig("layer0_qkv_tsne_kmeans.png", dpi=300, bbox_inches="tight")
+plt.close(fig2)
+
+
 
 ######################### plot query similarity ########################
 

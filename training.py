@@ -4,13 +4,18 @@ from statistics import mean, pstdev
 
 import torch
 
+import argparse
+
 
 def add_stopping_arguments(parser):
-    parser.add_argument('--min-epochs', type=int, default=15,
+    parser.add_argument('--min-epochs', type=int, default=1,
                         help='First epoch eligible for both checkpoint criteria.')
-    parser.add_argument('--early-stopping', action='store_true',
-                        help='Enable early stopping on the validation metric.')
-    parser.add_argument('--patience', type=int, default=30,
+    parser.add_argument(
+        '--early-stopping',
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
+    parser.add_argument('--patience', type=int, default=40,
                         help='Eligible epochs without improvement in the validation metric.')
 
 

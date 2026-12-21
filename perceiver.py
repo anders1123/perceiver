@@ -405,7 +405,7 @@ class Perceiver(nn.Module):
                     
         if self.collect_qsim:
             from pathlib import Path
-            out = Path("outputs/CRC_subtyping_block1")
+            out = Path("outputs/queries/ctranspath_CRC_subtyping_block1_fold1")
             out.mkdir(exist_ok=True)
             index = max(
                 (int(p.stem) for p in out.glob("*.pt") if p.stem.isdecimal()),

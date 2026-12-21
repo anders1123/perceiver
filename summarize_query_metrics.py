@@ -121,15 +121,16 @@ def compute_metrics(q):
     return metrics
 
 
-def metric_matrix(q):
+def metric_matrix(q, *, dtype=None):
     if q.shape[1] <= 32:
-        metrics = compute_metrics(q)
+        metrics = compute_metrics(q.to(dtype=dtype) if dtype is not None else q)
         return tuple(metrics), torch.stack(tuple(metrics.values()), dim=-1)
 
     # Keep one step of overlap so adjacent-step metrics cross chunk boundaries.
     chunks = []
     for start in range(0, q.shape[0], 8):
-        metrics = compute_metrics(q[max(0, start - 1):start + 8])
+        chunk = q[max(0, start - 1):start + 8]
+        metrics = compute_metrics(chunk.to(dtype=dtype) if dtype is not None else chunk)
         values = torch.stack(tuple(metrics.values()), dim=-1)
         chunks.append(values[1:] if start else values)
     return tuple(metrics), torch.cat(chunks)
