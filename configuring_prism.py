@@ -30,6 +30,7 @@ class PerceiverConfig(PretrainedConfig):
         xattn_heads: int = 1,
         mlp_mult: int = 1,
         mlp_activation: str = 'geglu',
+        use_slot_attention: bool = False,
         **kwargs: Any,
     ):
         super().__init__(**kwargs)
@@ -45,6 +46,7 @@ class PerceiverConfig(PretrainedConfig):
         self.xattn_heads = xattn_heads
         self.mlp_mult = mlp_mult
         self.mlp_activation = mlp_activation
+        self.use_slot_attention = use_slot_attention
 
 
 class PrismConfig(PretrainedConfig):

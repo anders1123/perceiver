@@ -47,6 +47,7 @@ class CrossAttention(nn.Module):
         heads: int,
         return_attn: bool = False,
         c_norm: bool = True,
+        use_slot_attention: bool = False,
     ) -> None:
         super().__init__()
 
@@ -61,6 +62,7 @@ class CrossAttention(nn.Module):
         self.inner_dim = self.head_dim * self.heads
 
         self.return_attn = return_attn
+        self.use_slot_attention = use_slot_attention
 
         self.x_norm = nn.LayerNorm(self.query_dim)
         self.c_norm = nn.LayerNorm(self.context_dim) if c_norm is True else None
@@ -114,17 +116,27 @@ class CrossAttention(nn.Module):
         if attn_mask is not None:
             attn_mask = attn_mask.reshape(Bc, 1, Nx, Nc).expand(-1, self.heads, -1, -1)
 
-        if self.return_attn:
-            warnings.warn('XATTN RETURNS ATTN SCORES, ONLY FOR EVAL!')
+        if self.return_attn or self.use_slot_attention:
+            if self.return_attn:
+                warnings.warn('XATTN RETURNS ATTN SCORES, ONLY FOR EVAL!')
             q = q.permute(0, 2, 1, 3)
             k = k.permute(0, 2, 1, 3)
             v = v.permute(0, 2, 1, 3)
             q = q * self.scale
             sim = q @ k.transpose(-2, -1)
             if attn_mask is not None:
-                sim = sim.masked_fill(~attn_mask, -torch.finfo(sim.dtype).max)
-            attn = sim.softmax(dim=-1)
+                sim = sim.masked_fill(~attn_mask.bool(), -torch.finfo(sim.dtype).max)
+            if self.use_slot_attention:
+                # Compete across queries, then average over valid tiles per query.
+                attn = sim.softmax(dim=-2, dtype=torch.float32) + 1e-8
+                if attn_mask is not None:
+                    attn.masked_fill_(~attn_mask.bool(), 0.0)
+                attn = (attn / attn.sum(dim=-1, keepdim=True).clamp_min(1e-8)).to(v.dtype)
+            else:
+                attn = sim.softmax(dim=-1)
             a = attn @ v
+            if not self.return_attn:
+                attn = torch.empty(0)
             a = a.transpose(1, 2)
 
         elif PERCEIVER_MEM_EFF_ATTN:
@@ -268,6 +280,7 @@ class Perceiver(nn.Module):
         xattn_heads: int = 1,
         mlp_mult: int = 1,
         mlp_activation: str = 'geglu',
+        use_slot_attention: bool = False,
     ):
         super().__init__()
 
@@ -293,6 +306,7 @@ class Perceiver(nn.Module):
                     head_dim=latent_dim // xattn_heads,
                     heads=xattn_heads,
                     return_attn=False,
+                    use_slot_attention=use_slot_attention,
                     # norming large contexts explodes memory
                     c_norm=False,
                 ),
@@ -477,6 +491,7 @@ class PerceiverResampler(nn.Module):
             xattn_heads=config.xattn_heads,
             mlp_mult=config.mlp_mult,
             mlp_activation=config.mlp_activation,
+            use_slot_attention=config.use_slot_attention,
         )
 
     __call__: Callable[..., dict[str, Tensor]]

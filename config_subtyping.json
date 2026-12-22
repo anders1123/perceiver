@@ -41,6 +41,7 @@
     "mhsa_heads": 8,
     "mlp_activation": "geglu",
     "mlp_mult": 1,
+    "use_slot_attention": true,
     "model_type": "perceiver",
     "perceiver_depth": 8,
     "share_tf_start_layer": 0,
