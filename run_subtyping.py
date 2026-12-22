@@ -381,6 +381,7 @@ def main():
                         help='Train or evaluate only this fold with --split-mode 5foldcv.')
     args = parser.parse_args()
     data_dir = resolve_dataset_paths(parser, args, 'subtyping_labels.csv', 'subtyping_best_share.pt')
+    default_config = args.config is None and not args.pretrained_prism
     args.config = args.config or ROOT / ('config.json' if args.pretrained_prism else 'config_subtyping.json')
     validate_stopping_arguments(parser, args)
     five_fold = args.split_mode == '5foldcv'
@@ -396,6 +397,8 @@ def main():
             args.csv, args.features_root, args.extractor, args.label_column, by_patient=five_fold,
         )
         config_dict = None if args.eval_only else json.loads(args.config.read_text())['perceiver_config']
+        if default_config and not args.eval_only and args.extractor == 'virchow2':
+            config_dict['context_dim'] = 2560
         if five_fold:
             fold_numbers = [args.fold] if args.fold is not None else range(1, 6)
             split_prefix = 'subtyping_splits'

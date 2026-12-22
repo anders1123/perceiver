@@ -35,7 +35,7 @@
   "is_composition": true,
   "model_type": "prism",
   "perceiver_config": {
-    "context_dim": 768,
+    "context_dim": 2560,
     "latent_dim": 1280,
     "latent_seq": 16,
     "mhsa_heads": 8,

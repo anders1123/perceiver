@@ -32,7 +32,7 @@
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/run_subtyping.py",
-            "args": ["--dataset", "TCGA-CRC-20X", "--split-mode", "5foldcv","--extractor","virchow2", "--eval-only", "--fold", "1", "--output", "b1s1"],
+            "args": ["--dataset", "TCGA-CRC-20X", "--split-mode", "5foldcv","--extractor","virchow2","--fold", "1", "--output", "b1s1"],
             "console": "integratedTerminal",
             "justMyCode": false,
             // "env": {
