@@ -48,11 +48,14 @@ def resolve_dataset_paths(parser, args, csv_name, checkpoint_name):
     if not args.extractor.strip() or args.extractor == '..' or Path(args.extractor).name != args.extractor:
         parser.error('--extractor must be a non-empty directory name')
     feature_dir = ROOT / 'data' / args.extractor / args.dataset
+    if args.dataset == 'BRACS-20X-3class':
+        feature_dir = feature_dir.with_name('BRACS-20X')
     legacy_dirs = (ROOT / 'data' / args.dataset, ROOT / 'TCGA' / args.dataset)
     args.features_root = args.features_root or next(
         (path for path in (feature_dir, *legacy_dirs) if path.is_dir()), feature_dir,
     )
-    metadata_dirs = (feature_dir, ROOT / 'data' / 'ctranspath' / args.dataset, *legacy_dirs)
+    metadata_dir = feature_dir / '3class' if args.dataset == 'BRACS-20X-3class' else feature_dir
+    metadata_dirs = (metadata_dir, ROOT / 'data' / 'ctranspath' / args.dataset, *legacy_dirs)
     args.csv = args.csv or next(
         (path / csv_name for path in metadata_dirs if (path / csv_name).is_file()),
         feature_dir / csv_name,

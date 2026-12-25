@@ -1,5 +1,7 @@
 # 保留标签
 /data/**
+!/data/**/
+!/data/**/*.csv
 
 # 忽略当前目录下所有 txt 和 csv 文件
 /*.txt
