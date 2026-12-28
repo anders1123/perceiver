@@ -60,7 +60,7 @@ class CrossAttention(nn.Module):
 
         # self.scale = self.head_dim**-0.5
         self.latent_seq = latent_seq
-        init = torch.logit(torch.tensor((head_dim**0.5 - 5) / 25))
+        init = torch.logit(torch.tensor((head_dim**0.5 - 5) / 25), eps=0.01)
         self.scale = nn.Parameter(init.expand(latent_seq, 1).clone())
 
         self.inner_dim = self.head_dim * self.heads
