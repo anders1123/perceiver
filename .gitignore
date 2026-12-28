@@ -12,6 +12,10 @@ survival_yjx/__pycache__/*
 
 model.safetensors
 
+.vscode/
+/logs*/
+/checkpoints*/
+
 # 忽略 tcga 文件夹及其所有内容
 /biogpt_tokenizer/
 /checkpoints/
