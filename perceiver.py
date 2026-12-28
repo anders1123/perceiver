@@ -48,6 +48,7 @@ class CrossAttention(nn.Module):
         return_attn: bool = False,
         c_norm: bool = True,
         use_slot_attention: bool = False,
+        latent_seq,
     ) -> None:
         super().__init__()
 
@@ -57,7 +58,9 @@ class CrossAttention(nn.Module):
         self.head_dim = head_dim
         self.heads = heads
 
-        self.scale = self.head_dim**-0.5
+        # self.scale = self.head_dim**-0.5
+        self.latent_seq = latent_seq
+        self.scale = nn.Parameter(torch.zeros(self.latent_seq, 1))
 
         self.inner_dim = self.head_dim * self.heads
 
@@ -164,8 +167,17 @@ class CrossAttention(nn.Module):
             q = q.permute(0, 2, 1, 3)
             k = k.permute(0, 2, 1, 3)
             v = v.permute(0, 2, 1, 3)
+
+            # QK Normalization
+            q = F.normalize(q, dim=-1, eps=1e-6)
+            k = F.normalize(k, dim=-1, eps=1e-6)
+
+            # Query-wise learnable scale
+            scale = 5.0 + 25.0 * self.scale.sigmoid()
+            q = q * scale.to(q.dtype)
+
             with sdpa_kernel(SDPBackend.MATH):
-                a: Tensor = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, scale=self.scale)
+                a: Tensor = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, scale=1.0)
                 attn = torch.empty(0)
             a = a.transpose(1, 2)
 
@@ -307,6 +319,7 @@ class Perceiver(nn.Module):
                     heads=xattn_heads,
                     return_attn=False,
                     use_slot_attention=use_slot_attention,
+                    latent_seq = latent_seq,
                     # norming large contexts explodes memory
                     c_norm=False,
                 ),

@@ -5,6 +5,7 @@
 
 # 忽略当前目录下所有 txt 和 csv 文件
 /*.txt
+!requirements.txt
 /*.csv
 /*.png
 __pycache__/*
