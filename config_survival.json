@@ -40,7 +40,7 @@
     "latent_seq": 16,
     "mhsa_heads": 8,
     "mlp_activation": "geglu",
-    "use_slot_attention": true,
+    "use_slot_attention": false,
     "mlp_mult": 1,
     "model_type": "perceiver",
     "perceiver_depth": 1,
