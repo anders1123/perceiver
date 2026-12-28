@@ -12,7 +12,7 @@ survival_yjx/__pycache__/*
 
 model.safetensors
 
-.vscode/
+.vscode/settings.json
 /logs*/
 /checkpoints*/
 
