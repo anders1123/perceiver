@@ -58,10 +58,9 @@ class CrossAttention(nn.Module):
         self.head_dim = head_dim
         self.heads = heads
 
-        # self.scale = self.head_dim**-0.5
-        self.latent_seq = latent_seq
-        init = torch.logit(torch.tensor((head_dim**0.5 - 5) / 25), eps=0.01)
-        self.scale = nn.Parameter(init.expand(latent_seq, 1).clone())
+        self.scale = self.head_dim**-0.5
+
+        self.q_coef = nn.Parameter(torch.ones(latent_seq))
 
         self.inner_dim = self.head_dim * self.heads
 
@@ -100,8 +99,6 @@ class CrossAttention(nn.Module):
         c = self.c_norm(c) if c is not None and self.c_norm is not None else c
 
         q: Tensor = self.to_q(x)
-
-
         q = q.reshape(Bx, Nx, self.heads, self.head_dim)
 
         if c is not None and kvt is None:
@@ -168,23 +165,15 @@ class CrossAttention(nn.Module):
             q = q.permute(0, 2, 1, 3)
             k = k.permute(0, 2, 1, 3)
             v = v.permute(0, 2, 1, 3)
-
-            # QK Normalization
-            q = F.normalize(q, dim=-1, eps=1e-6)
-            k = F.normalize(k, dim=-1, eps=1e-6)
-
-            # Query-wise learnable scale
-            scale = 5.0 + 25.0 * self.scale.sigmoid()
-            q = q * scale.to(q.dtype)
-
             with sdpa_kernel(SDPBackend.MATH):
-                a: Tensor = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, scale=1.0)
+                a: Tensor = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)
                 attn = torch.empty(0)
             a = a.transpose(1, 2)
 
         c = a.reshape(Bx, Nx, self.inner_dim)
 
         o = self.to_out(c)
+        o = o * self.q_coef[:, None]
 
         return o, kvt, attn
 
@@ -361,6 +350,7 @@ class Perceiver(nn.Module):
                 }
             )
             layers.append(layer)
+
         self.layers = nn.ModuleList(layers)
 
         self.collect_qsim = PERCEIVER_DEBUG
