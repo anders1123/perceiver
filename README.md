@@ -3,37 +3,69 @@
 By default, subtyping splits cases by subtype into approximately 70% training, 15% validation, and 15% test. All slides from a case stay together.
 
 ```bash
-mkdir -p outputs
-nohup python -u run_subtyping.py --dataset TCGA-BLCA-20X > outputs/subtyping_train_share.txt 2>&1 < /dev/null &
-python run_subtyping.py --dataset TCGA-BLCA-20X --eval-only
-python run_subtyping.py --dataset TCGA-BLCA-20X --split-mode 5foldcv
-python run_subtyping.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --fold 2 --eval-only
-python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv
-python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv
 
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor ctranspath --split-mode 5foldcv --config configs/ctranspath_b1s1.json --output b1s1 > logs20261230/ctranspath_subtyping_bracs3class_b1s1.txt 2>&1 < /dev/null &
 
-# to do list 
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor ctranspath --split-mode 5foldcv --config configs/ctranspath_block1.json --output block1 > logs20261230/ctranspath_subtyping_bracs3class_block1.txt 2>&1 < /dev/null &
 
-nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > survival_crc_block1.txt 2>&1 < /dev/null &
-nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:1 --output block1 > subtyping_crc_block1.txt 2>&1 < /dev/null &
-nohup python run_survival.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > survival_crc_block8.txt 2>&1 < /dev/null &
-nohup python run_subtyping.py --dataset TCGA-CRC-20X --split-mode 5foldcv --device cuda:0 --output block8 > subtyping_crc_block8.txt 2>&1 < /dev/null &
-nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block1 > survival_blca_block1.txt 2>&1 < /dev/null &
-nohup python run_survival.py --dataset TCGA-BLCA-20X --split-mode 5foldcv --output block8 > survival_blca_block8.txt 2>&1 < /dev/null &
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor ctranspath --split-mode 5foldcv --config configs/ctranspath_block8.json --output block8 > logs20261230/ctranspath_subtyping_bracs3class_block8.txt 2>&1 < /dev/null &
 
-python run_survival.py --eval_only --dataset TCGA-BLCA-20X --fold 1 --split-mode 5foldcv --output block8
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor ctranspath --split-mode 5foldcv --config configs/ctranspath_b1s1.json --output b1s1 > logs20261230/ctranspath_subtyping_bracs7class_b1s1.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor ctranspath --split-mode 5foldcv --config configs/ctranspath_block1.json --output block1 > logs20261230/ctranspath_subtyping_bracs7class_block1.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor ctranspath --split-mode 5foldcv --config configs/ctranspath_block8.json --output block8 > logs20261230/ctranspath_subtyping_bracs7class_block8.txt 2>&1 < /dev/null &
 
 
 
 
-nohup python run_survival.py --dataset TCGA-BLCA-20X --extractor virchow2 --split-mode 5foldcv --output block8 > virchow2_survival_blca_block8.txt 2>&1 < /dev/null &
-nohup python run_survival.py --dataset TCGA-CRC-20X --extractor virchow2 --split-mode 5foldcv --output block8 > virchow2_survival_crc_block8.txt 2>&1 < /dev/null &
-nohup python run_subtyping.py --dataset TCGA-CRC-20X --extractor virchow2 --split-mode 5foldcv --output block8 > virchow2_subtyping_crc_block8.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_b1s1.json --output b1s1 > logs20261230/virchow2_subtyping_bracs3class_b1s1.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block1.json --output block1 > logs20261230/virchow2_subtyping_bracs3class_block1.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block8.json --output block8 > logs20261230/virchow2_subtyping_bracs3class_block8.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_b1s1.json --output b1s1 > logs20261230/virchow2_subtyping_bracs7class_b1s1.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block1.json --output block1 > logs20261230/virchow2_subtyping_bracs7class_block1.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block8.json --output block8 > logs20261230/virchow2_subtyping_bracs7class_block8.txt 2>&1 < /dev/null &
 
 
-nohup python run_survival.py --dataset TCGA-CRC-20X --extractor virchow  --split-mode 5foldcv --output prism > survival_crc_prism.txt 2>&1 < /dev/null &
-nohup python run_subtyping.py --dataset TCGA-CRC-20X --extractor virchow --split-mode 5foldcv --output prism > subtyping_crc_prism.txt 2>&1 < /dev/null &
-nohup python run_subtyping.py --dataset TCGA-BLCA-20X --extractor virchow --split-mode 5foldcv --output prism > subtyping_blca_prism.txt 2>&1 < /dev/null &
+
+
+
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_b1s1.json --output b1s1xscale > logs20261230/virchow2_subtyping_bracs3class_b1s1xscale.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block1.json --output block1xscale > logs20261230/virchow2_subtyping_bracs3class_block1xscale.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block8.json --output block8xscale > logs20261230/virchow2_subtyping_bracs3class_block8xscale.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_b1s1.json --output b1s1xscale > logs20261230/virchow2_subtyping_bracs7class_b1s1xscale.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block1.json --output block1xscale > logs20261230/virchow2_subtyping_bracs7class_block1xscale.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block8.json --output block8xscale > logs20261230/virchow2_subtyping_bracs7class_block8xscale.txt 2>&1 < /dev/null &
+
+
+
+
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_b1s1.json --output b1s1oscale > logs20261230/virchow2_subtyping_bracs3class_b1s1oscale.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block1.json --output block1oscale > logs20261230/virchow2_subtyping_bracs3class_block1oscale.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-3class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block8.json --output block8oscale > logs20261230/virchow2_subtyping_bracs3class_block8oscale.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_b1s1.json --output b1s1oscale > logs20261230/virchow2_subtyping_bracs7class_b1s1oscale.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block1.json --output block1oscale > logs20261230/virchow2_subtyping_bracs7class_block1oscale.txt 2>&1 < /dev/null &
+
+nohup python -u run_subtyping.py --dataset BRACS-20X-7class --extractor virchow2 --split-mode 5foldcv --config configs/virchow2_block8.json --output block8oscale > logs20261230/virchow2_subtyping_bracs7class_block8oscale.txt 2>&1 < /dev/null &
+
+
 
 
 ```
