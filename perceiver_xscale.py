@@ -57,7 +57,7 @@ class CrossAttention(nn.Module):
         self.head_dim = head_dim
         self.heads = heads
 
-        self.scale = self.head_dim**-0.5
+        self.scale = self.head_dim**0.5
         self.xscale = nn.Parameter(torch.zeros(latent_seq, 1))
 
         self.inner_dim = self.head_dim * self.heads
