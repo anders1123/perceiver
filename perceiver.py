@@ -47,7 +47,6 @@ class CrossAttention(nn.Module):
         heads: int,
         return_attn: bool = False,
         c_norm: bool = True,
-        use_slot_attention: bool = False,
         latent_seq,
     ) -> None:
         super().__init__()
@@ -58,15 +57,11 @@ class CrossAttention(nn.Module):
         self.head_dim = head_dim
         self.heads = heads
 
-        # self.scale = self.head_dim**-0.5
-        self.latent_seq = latent_seq
-        init = torch.logit(torch.tensor((head_dim**0.5 - 5) / 25), eps=0.01)
-        self.scale = nn.Parameter(init.expand(latent_seq, 1).clone())
+        self.scale = self.head_dim**-0.5
 
         self.inner_dim = self.head_dim * self.heads
 
         self.return_attn = return_attn
-        self.use_slot_attention = use_slot_attention
 
         self.x_norm = nn.LayerNorm(self.query_dim)
         self.c_norm = nn.LayerNorm(self.context_dim) if c_norm is True else None
@@ -100,8 +95,6 @@ class CrossAttention(nn.Module):
         c = self.c_norm(c) if c is not None and self.c_norm is not None else c
 
         q: Tensor = self.to_q(x)
-
-
         q = q.reshape(Bx, Nx, self.heads, self.head_dim)
 
         if c is not None and kvt is None:
@@ -120,27 +113,17 @@ class CrossAttention(nn.Module):
         if attn_mask is not None:
             attn_mask = attn_mask.reshape(Bc, 1, Nx, Nc).expand(-1, self.heads, -1, -1)
 
-        if self.return_attn or self.use_slot_attention:
-            if self.return_attn:
-                warnings.warn('XATTN RETURNS ATTN SCORES, ONLY FOR EVAL!')
+        if self.return_attn:
+            warnings.warn('XATTN RETURNS ATTN SCORES, ONLY FOR EVAL!')
             q = q.permute(0, 2, 1, 3)
             k = k.permute(0, 2, 1, 3)
             v = v.permute(0, 2, 1, 3)
             q = q * self.scale
             sim = q @ k.transpose(-2, -1)
             if attn_mask is not None:
-                sim = sim.masked_fill(~attn_mask.bool(), -torch.finfo(sim.dtype).max)
-            if self.use_slot_attention:
-                # Compete across queries, then average over valid tiles per query.
-                attn = sim.softmax(dim=-2, dtype=torch.float32) + 1e-8
-                if attn_mask is not None:
-                    attn.masked_fill_(~attn_mask.bool(), 0.0)
-                attn = (attn / attn.sum(dim=-1, keepdim=True).clamp_min(1e-8)).to(v.dtype)
-            else:
-                attn = sim.softmax(dim=-1)
+                sim = sim.masked_fill(~attn_mask, -torch.finfo(sim.dtype).max)
+            attn = sim.softmax(dim=-1)
             a = attn @ v
-            if not self.return_attn:
-                attn = torch.empty(0)
             a = a.transpose(1, 2)
 
         elif PERCEIVER_MEM_EFF_ATTN:
@@ -168,17 +151,8 @@ class CrossAttention(nn.Module):
             q = q.permute(0, 2, 1, 3)
             k = k.permute(0, 2, 1, 3)
             v = v.permute(0, 2, 1, 3)
-
-            # QK Normalization
-            q = F.normalize(q, dim=-1, eps=1e-6)
-            k = F.normalize(k, dim=-1, eps=1e-6)
-
-            # Query-wise learnable scale
-            scale = 5.0 + 25.0 * self.scale.sigmoid()
-            q = q * scale.to(q.dtype)
-
             with sdpa_kernel(SDPBackend.MATH):
-                a: Tensor = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, scale=1.0)
+                a: Tensor = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)
                 attn = torch.empty(0)
             a = a.transpose(1, 2)
 
@@ -187,13 +161,6 @@ class CrossAttention(nn.Module):
         o = self.to_out(c)
 
         return o, kvt, attn
-
-    def similarity(self, q):
-
-        q = F.normalize(q[0].detach().float().cpu(), dim=-1)
-        mask = ~torch.eye(len(q), dtype=torch.bool)
-        
-        return (q @ q.T)[mask].mean().item()
 
 
 class MHSA(nn.Module):
@@ -293,7 +260,6 @@ class Perceiver(nn.Module):
         xattn_heads: int = 1,
         mlp_mult: int = 1,
         mlp_activation: str = 'geglu',
-        use_slot_attention: bool = False,
     ):
         super().__init__()
 
@@ -319,7 +285,6 @@ class Perceiver(nn.Module):
                     head_dim=latent_dim // xattn_heads,
                     heads=xattn_heads,
                     return_attn=False,
-                    use_slot_attention=use_slot_attention,
                     latent_seq = latent_seq,
                     # norming large contexts explodes memory
                     c_norm=False,
@@ -361,6 +326,7 @@ class Perceiver(nn.Module):
                 }
             )
             layers.append(layer)
+
         self.layers = nn.ModuleList(layers)
 
         self.collect_qsim = PERCEIVER_DEBUG
@@ -505,7 +471,6 @@ class PerceiverResampler(nn.Module):
             xattn_heads=config.xattn_heads,
             mlp_mult=config.mlp_mult,
             mlp_activation=config.mlp_activation,
-            use_slot_attention=config.use_slot_attention,
         )
 
     __call__: Callable[..., dict[str, Tensor]]
