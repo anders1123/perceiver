@@ -35,18 +35,18 @@
   "is_composition": true,
   "model_type": "prism",
   "perceiver_config": {
-    "context_dim": 2560,
+    "context_dim": 768,
     "latent_dim": 1280,
     "latent_seq": 16,
     "mhsa_heads": 8,
     "mlp_activation": "geglu",
-    "use_slot_attention": false,
     "mlp_mult": 1,
+    "use_slot_attention": false,
     "model_type": "perceiver",
-    "perceiver_depth": 1,
+    "perceiver_depth": 8,
     "share_tf_start_layer": 0,
     "share_xattn_start_layer": 1,
-    "transformer_depth": 1,
+    "transformer_depth": 6,
     "xattn_heads": 1
   },
   "transformers_version": "4.42.4"
